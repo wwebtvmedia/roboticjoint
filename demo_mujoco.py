@@ -10,7 +10,7 @@ Démo bout-en-bout : Bras robotique 6-DoF dans MuJoCo + LatentSDESystem.
 import os
 import numpy as np
 import torch
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader
 
 from multijoints import (
     LatentSDESystem,

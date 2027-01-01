@@ -187,9 +187,15 @@ class LatentSDESystem(nn.Module):
     def sigma(self, omega: torch.Tensor) -> torch.Tensor:
         return self.sigma0 * torch.exp(-self.beta * omega.abs())
 
-    def predict_friction(self, z: torch.Tensor, omega: torch.Tensor) -> torch.Tensor:
-        """Retourne le couple de frottement borné τ_f ∈ [-tau_max, tau_max]."""
-        return self.tau_max * torch.tanh(self.decoder(z, omega))
+    def predict_friction(
+        self,
+        z: torch.Tensor,
+        omega: torch.Tensor,
+        joint_count: Optional[int] = None,
+    ) -> torch.Tensor:
+        """Retourne le couple de frottement borné par joint."""
+        tau_max = self.tau_max if joint_count is None else self.tau_max[:joint_count]
+        return tau_max * torch.tanh(self.decoder(z, omega))
 
     def latent_step(self, z: torch.Tensor, omega_new: torch.Tensor, noise: bool = True) -> torch.Tensor:
         """Met à jour l'état latent z selon le schéma semi-implicite d'Euler-Maruyama."""
@@ -204,20 +210,48 @@ class LatentSDESystem(nn.Module):
 
         return z_new
 
-    def encode_window(self, theta_hist: torch.Tensor, omega_d_hist: torch.Tensor) -> torch.Tensor:
+    def encode_window(
+        self,
+        theta_hist: torch.Tensor,
+        omega_d_hist: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
         """
-        Encode une fenêtre temporelle de forme (B, W, n_joints) -> (B, n_joints, z_dim).
-        Complète par réplication à gauche si W < self.window.
+        Encode une fenêtre temporelle en état latent par joint.
+
+        theta_hist : (..., W, n_joints) — la dimension temporelle est W et la
+        dernière dimension est le joint. La vitesse demandée omega_d est
+        optionnelle : si omise, elle est estimée par différences finies
+        (avant→dernier échantillon) sur la fenêtre.
+
+        Sortie : (..., n_joints, z_dim).
         """
-        w = theta_hist.shape[1]
+        if theta_hist.ndim < 2:
+            raise ValueError(
+                f"encode_window attend (..., W, n_joints), reçu un tenseur de dimension {theta_hist.ndim}"
+            )
+
+        w = theta_hist.shape[-2]
+        if w < 1:
+            raise ValueError("encode_window a besoin d'au moins 1 échantillon temporel")
+
+        if omega_d_hist is None:
+            # Vitesse demandée inconnue : approximation par différence finie (rad/s),
+            # diffusée sur toute la fenêtre (..., 1, n_joints) -> (..., W, n_joints).
+            omega_d_hist = (theta_hist[..., -1, :] - theta_hist[..., 0, :]) / (max(w - 1, 1) * self.h)
+            omega_d_hist = omega_d_hist.unsqueeze(-2).expand_as(theta_hist)
+        elif omega_d_hist.shape[:-2] != theta_hist.shape[:-2] or omega_d_hist.shape[-2] != w:
+            raise ValueError(
+                "theta_hist et omega_d_hist doivent partager les dimensions "
+                f"(batch..., W, n_joints) : {theta_hist.shape} vs {omega_d_hist.shape}"
+            )
+
         if w < self.window:
             pad = self.window - w
-            # F.pad sur la dimension temporelle (après permutation vers (B, n_joints, W))
-            th = F.pad(theta_hist.transpose(1, 2), (pad, 0), mode="replicate")
-            od = F.pad(omega_d_hist.transpose(1, 2), (pad, 0), mode="replicate")
+            th = F.pad(theta_hist.transpose(-2, -1), (pad, 0), mode="replicate")
+            od = F.pad(omega_d_hist.transpose(-2, -1), (pad, 0), mode="replicate")
         else:
-            th = theta_hist[:, -self.window:].transpose(1, 2)
-            od = omega_d_hist[:, -self.window:].transpose(1, 2)
+            th = theta_hist[..., -self.window:, :].transpose(-2, -1)
+            od = omega_d_hist[..., -self.window:, :].transpose(-2, -1)
         return self.encoder(th, od)
 
     def physical_step(
@@ -228,12 +262,19 @@ class LatentSDESystem(nn.Module):
         theta_d: torch.Tensor,
         omega_d: torch.Tensor,
         noise: bool = True,
+        joint_count: Optional[int] = None,
     ):
         """Pas physique analytique découplé (utile pour entraînement rapide / 1-DoF)."""
-        tau_cmd = self.K * (theta_d - theta) + self.D * (omega_d - omega)
-        tau_f = self.predict_friction(z, omega)
+        count = self.n_joints if joint_count is None else joint_count
+        if count < 1 or count > self.n_joints:
+            raise ValueError(f"joint_count must be between 1 and {self.n_joints}")
+        J = self.J[:count]
+        K = self.K[:count]
+        D = self.D[:count]
+        tau_cmd = K * (theta_d - theta) + D * (omega_d - omega)
+        tau_f = self.predict_friction(z, omega, joint_count=count)
 
-        omega_new = omega + (self.h / self.J) * (tau_cmd - tau_f)
+        omega_new = omega + (self.h / J) * (tau_cmd - tau_f)
         theta_new = theta + self.h * omega_new
         z_new = self.latent_step(z, omega_new, noise=noise)
 
@@ -241,66 +282,106 @@ class LatentSDESystem(nn.Module):
 
     def simulate(
         self,
-        theta_d: torch.Tensor,
-        omega_d: torch.Tensor,
-        theta_real: Optional[torch.Tensor] = None,
-        noise: bool = True,
-        return_all: bool = False,
+        theta_d,
+        omega_d,
+        theta_real=None,
+        noise=True,
+        return_all=False,
+        *,
+        theta=None,
+        omega=None,
     ):
-        # Rétrocompatibilité 1-DoF si tenseurs 2D (B, T)
-        squeezed = False
-        if theta_d.ndim == 2:
-            squeezed = True
-            theta_d = theta_d.unsqueeze(-1)
-            omega_d = omega_d.unsqueeze(-1)
-            if theta_real is not None and theta_real.ndim == 2:
-                theta_real = theta_real.unsqueeze(-1)
+        """Simuler une trajectoire ou un batch de trajectoires.
+
+        ``theta_d`` : (T, N), (B, T, N) ou (B, T) pour un seul joint.
+        ``omega_d`` : même forme, vitesses demandées.
+        ``theta_real`` : trajectoire mesurée optionnelle pour l'encodeur.
+
+        Retour : ``theta`` (T, N) ou (B, T, N), ou dict complet si
+        ``return_all=True``. Les aliases ``theta``/``omega`` sont acceptés.
+        """
+        theta_d = theta if theta is not None else theta_d
+        omega_d = omega if omega is not None else omega_d
+        legacy_single = False
+        unbatched = False
+
+        if theta_d.ndim == 1:
+            theta_d, omega_d = theta_d[None, :, None], omega_d[None, :, None]
+            legacy_single, unbatched = True, True
+        elif theta_d.ndim == 2:
+            if theta_d.shape[1] != self.n_joints:
+                # Format historique (B, T) : un échantillon par joint.
+                theta_d, omega_d = theta_d[:, :, None], omega_d[:, :, None]
+                legacy_single = True
+            else:
+                # (T, N) : trajectoire multi-joints sans dimension batch.
+                theta_d, omega_d = theta_d[None], omega_d[None]
+                unbatched = True
+        elif theta_d.ndim != 3:
+            raise ValueError(
+                "theta_d doit être (T,), (T, N), (B, T) ou (B, T, N); "
+                f"reçu {theta_d.shape}"
+            )
+
+        if omega_d.shape != theta_d.shape:
+            raise ValueError(f"omega_d {tuple(omega_d.shape)} != theta_d {tuple(theta_d.shape)}")
+        if theta_real is not None:
+            if theta_real.ndim == 1:
+                theta_real = theta_real[None, :, None]
+            elif theta_real.ndim == 2:
+                if legacy_single:
+                    theta_real = theta_real[:, :, None]
+                else:
+                    theta_real = theta_real[None]
+            if theta_real.shape != theta_d.shape:
+                raise ValueError(
+                    f"theta_real {tuple(theta_real.shape)} != theta_d {tuple(theta_d.shape)}"
+                )
 
         B, T, N = theta_d.shape
+        joint_count = N
+        if joint_count > self.n_joints:
+            raise ValueError(f"Expected at most {self.n_joints} joints, got {joint_count}")
         device = theta_d.device
-
         if theta_real is not None:
-            w = min(self.window, T)
-            z = self.encode_window(theta_real[:, :w], omega_d[:, :w])
+            # Initialisation causale à t=0 (sans fuite vers le futur)
+            z = self.encode_window(theta_real[:, :1], omega_d[:, :1])
             theta = theta_real[:, 0].clone()
-            omega = (
-                (theta_real[:, 1] - theta_real[:, 0]) / self.h
-                if T >= 2
-                else torch.zeros(B, N, device=device)
-            )
+            omega = (theta_real[:, 1] - theta_real[:, 0]) / self.h if T >= 2 else torch.zeros(B, N, device=device)
         else:
             z = torch.zeros(B, N, self.z_dim, device=device)
             theta = theta_d[:, 0].clone()
             omega = torch.zeros(B, N, device=device)
 
-        hist = {k: [] for k in ["theta", "omega", "z", "tau_f", "tau_cmd"]}
-
+        records = []
         for t in range(T):
-            if (
-                self.reencode_every > 0
-                and t > 0
-                and t % self.reencode_every == 0
-                and theta_real is not None
-            ):
+            if theta_real is not None and t > 0 and self.reencode_every > 0 and t % self.reencode_every == 0:
                 start = max(0, t - self.window)
                 z = self.encode_window(theta_real[:, start:t], omega_d[:, start:t])
 
-            theta, omega, z, tau_f, tau_cmd = self.physical_step(
-                theta, omega, z, theta_d[:, t], omega_d[:, t], noise=noise
-            )
-            hist["theta"].append(theta)
-            hist["omega"].append(omega)
-            hist["z"].append(z)
-            hist["tau_f"].append(tau_f)
-            hist["tau_cmd"].append(tau_cmd)
+            tau_c = self.K[:joint_count] * (theta_d[:, t] - theta) + self.D[:joint_count] * (omega_d[:, t] - omega)
+            tau_f = self.predict_friction(z, omega, joint_count=joint_count)
+            records.append((theta, omega, z, tau_f, tau_c))
 
-        for k in hist:
-            stacked = torch.stack(hist[k], dim=1)
-            hist[k] = stacked.squeeze(-1) if (squeezed and k != "z") else stacked
+            if t < T - 1:
+                theta, omega, z, _, _ = self.physical_step(
+                    theta, omega, z, theta_d[:, t], omega_d[:, t],
+                    joint_count=joint_count, noise=noise,
+                )
 
+        theta = torch.stack([r[0] for r in records], dim=1)
+        omega = torch.stack([r[1] for r in records], dim=1)
+        z = torch.stack([r[2] for r in records], dim=1)
+        tau_f = torch.stack([r[3] for r in records], dim=1)
+        tau_c = torch.stack([r[4] for r in records], dim=1)
+        if legacy_single:
+            theta, omega, tau_f, tau_c = (x.squeeze(-1) for x in (theta, omega, tau_f, tau_c))
+        if unbatched:
+            theta, omega, z, tau_f, tau_c = (x[0] for x in (theta, omega, z, tau_f, tau_c))
         if return_all:
-            return hist
-        return hist["theta"]
+            return {"theta": theta, "omega": omega, "z": z, "tau_f": tau_f, "tau_cmd": tau_c}
+        return theta
+
 
 
 # ============================================================
@@ -458,6 +539,8 @@ def validate(model, dataloader, device):
         omega_d = batch["omega_d"].to(device)
         theta_sim = model.simulate(theta_d, omega_d, theta_real=theta_real, noise=False)
         metrics.append(track_gap_segments(theta_sim, theta_real, omega_d))
+    if not metrics:
+        return {"track_gap_total": 0.0, "track_gap_stop": 0.0, "track_gap_move": 0.0}
     return {k: sum(d[k] for d in metrics) / len(metrics) for k in metrics[0]}
 
 

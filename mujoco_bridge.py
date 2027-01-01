@@ -158,18 +158,30 @@ class MuJoCoArmBridge:
         }
 
         for t in range(T):
-            th, om, z, tf, tc = self.step(
-                theta_d[t],
-                omega_d[t],
-                z,
-                friction_mode=friction_mode,
-                use_gravity_comp=use_gravity_comp,
-                noise=noise,
-            )
-            hist["theta"][t] = th
-            hist["omega"][t] = om
-            hist["tau_f"][t] = tf
-            hist["tau_cmd"][t] = tc
+            theta_now, omega_now = self.get_state()
+            tau_cmd_now = self.K_np * (theta_d[t] - theta_now) + self.D_np * (omega_d[t] - omega_now)
+            if friction_mode == "none":
+                tau_f_now = np.zeros(self.n_joints, dtype=np.float64)
+            elif friction_mode in ("simulate", "compensate"):
+                omega_t = torch.tensor(omega_now, dtype=torch.float32, device=self.device).unsqueeze(0)
+                tau_f_now = self.sde.predict_friction(z, omega_t).squeeze(0).cpu().numpy()
+            else:
+                raise ValueError(f"friction_mode inconnu : {friction_mode}")
+
+            hist["theta"][t] = theta_now
+            hist["omega"][t] = omega_now
+            hist["tau_f"][t] = tau_f_now
+            hist["tau_cmd"][t] = tau_cmd_now
             hist["z"][t] = z.squeeze(0).cpu().numpy()
+
+            if t < T - 1:
+                _, _, z, _, _ = self.step(
+                    theta_d[t],
+                    omega_d[t],
+                    z,
+                    friction_mode=friction_mode,
+                    use_gravity_comp=use_gravity_comp,
+                    noise=noise,
+                )
 
         return hist
