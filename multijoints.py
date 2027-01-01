@@ -74,19 +74,31 @@ def _as_joint_tensor(value, n_joints: int) -> torch.Tensor:
 # ============================================================
 
 class DriftNet(nn.Module):
-    def __init__(self, z_dim: int = 3, hidden: int = 48):
+    def __init__(self, z_dim: int = 3, hidden: int = 48, context_dim: int = 0):
         super().__init__()
+        self.context_dim = context_dim
         self.net = nn.Sequential(
-            nn.Linear(z_dim + 2, hidden),
+            nn.Linear(z_dim + 2 + context_dim, hidden),
             nn.SiLU(),
             nn.Linear(hidden, hidden),
             nn.SiLU(),
             nn.Linear(hidden, z_dim),
         )
 
-    def forward(self, z: torch.Tensor, omega: torch.Tensor) -> torch.Tensor:
-        sign = torch.sign(omega + 1e-8)
-        x = torch.cat([z, omega.unsqueeze(-1), sign.unsqueeze(-1)], dim=-1)
+    def forward(
+        self,
+        z: torch.Tensor,
+        omega: torch.Tensor,
+        context: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        # Transition lisse autour de omega=0 (dérivable et robuste au bruit capteur)
+        smooth_sign = torch.tanh(omega / 0.02)
+        parts = [z, omega.unsqueeze(-1), smooth_sign.unsqueeze(-1)]
+        if self.context_dim > 0:
+            if context is None:
+                context = torch.zeros(*z.shape[:-1], self.context_dim, dtype=z.dtype, device=z.device)
+            parts.append(context)
+        x = torch.cat(parts, dim=-1)
         return self.net(x)
 
 
@@ -171,11 +183,16 @@ class LatentSDESystem(nn.Module):
             z_dim=self.z_dim,
             hidden=mod["encoder"]["hidden"],
         )
-        self.drift = DriftNet(z_dim=self.z_dim, hidden=mod["drift"]["hidden"])
+        context_dim = int(mod["decoder"].get("context_dim", 0))
+        self.drift = DriftNet(
+            z_dim=self.z_dim,
+            hidden=mod["drift"]["hidden"],
+            context_dim=int(mod["drift"].get("context_dim", context_dim)),
+        )
         self.decoder = Decoder(
             z_dim=self.z_dim,
             hidden=mod["decoder"]["hidden"],
-            context_dim=int(mod["decoder"].get("context_dim", 0)),
+            context_dim=context_dim,
         )
 
         sde = mod["sde"]
@@ -213,10 +230,16 @@ class LatentSDESystem(nn.Module):
         tau_max = self.tau_max if joint_count is None else self.tau_max[:joint_count]
         return tau_max * torch.tanh(self.decoder(z, omega, context=context))
 
-    def latent_step(self, z: torch.Tensor, omega_new: torch.Tensor, noise: bool = True) -> torch.Tensor:
+    def latent_step(
+        self,
+        z: torch.Tensor,
+        omega_new: torch.Tensor,
+        noise: bool = True,
+        context: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
         """Met à jour l'état latent z selon le schéma semi-implicite d'Euler-Maruyama."""
         a = self.alpha(omega_new).unsqueeze(-1)
-        f = self.drift(z, omega_new)
+        f = self.drift(z, omega_new, context=context)
         z_new = (z + self.h * f) / (1.0 + self.h * a)
 
         if noise:

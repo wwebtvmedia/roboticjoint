@@ -337,7 +337,8 @@ def rollout_friction_torque(
         ctx_t = context[:, t] if context is not None else None
         preds.append(model.predict_friction(z, omega[:, t], joint_count=1, context=ctx_t))
         if t < T - 1:
-            z = model.latent_step(z, omega[:, t + 1], noise=noise)
+            ctx_next = context[:, t + 1] if context is not None else None
+            z = model.latent_step(z, omega[:, t + 1], noise=noise, context=ctx_next)
     return torch.stack(preds, dim=1)
 
 
