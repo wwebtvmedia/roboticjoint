@@ -50,49 +50,68 @@ def _find_column(headers: Sequence[str], candidates: Sequence[str]) -> Optional[
 def _parse_tlgms_csv(
     reader_lines: io.TextIOBase,
     dt: float = 1.0 / 30.0,
-    seq_len: int = 300,
+    seq_len: int = 200,
+    max_samples: Optional[int] = None,
 ) -> List[Dict[str, torch.Tensor]]:
-    """Parse un CSV TL-GMS (30 Hz) et le découpe en séquences de longueur seq_len."""
-    rows = list(csv.reader(reader_lines))
-    if len(rows) < 2:
+    """Parse un CSV TL-GMS (30 Hz) en respectant valid==1 et reset==1."""
+    rows = csv.reader(reader_lines)
+    headers = next(rows, None)
+    if not headers:
         return []
-    headers = rows[0]
 
-    # Détecte les colonnes d'angle articulaire (ex: angle, q, pos, j2_pos...)
-    angle_cols = [
-        i for i, h in enumerate(headers)
-        if any(k in h.strip().lower() for k in ("angle", "pos", "q_", "theta"))
-        and "vel" not in h.strip().lower()
-    ]
-    if not angle_cols:
-        # Fallback : première colonne numérique après un éventuel timestamp
-        angle_cols = [1] if len(headers) > 1 else [0]
+    lowered = [h.strip().lower() for h in headers]
+    q_cols = [i for i, h in enumerate(lowered) if h in ("q1", "q2", "q3", "q4", "q5", "q6")]
+    if not q_cols:
+        q_cols = [
+            i for i, h in enumerate(lowered)
+            if any(k in h for k in ("angle", "pos", "q_", "theta")) and "vel" not in h
+        ]
+    if not q_cols:
+        q_cols = [1] if len(headers) > 1 else [0]
 
-    data = []
-    for row in rows[1:]:
+    valid_col = lowered.index("valid") if "valid" in lowered else None
+    reset_col = lowered.index("reset") if "reset" in lowered else None
+
+    samples: List[Dict[str, torch.Tensor]] = []
+    segment: List[List[float]] = []
+
+    def flush_segment():
+        nonlocal segment
+        if len(segment) >= seq_len:
+            arr = torch.tensor(segment, dtype=torch.float32)
+            for start in range(0, arr.shape[0] - seq_len + 1, seq_len):
+                th = arr[start : start + seq_len]
+                th_d, om_d = _smooth_reference(th, dt=dt)
+                samples.append({"theta": th, "theta_d": th_d, "omega_d": om_d})
+                if max_samples is not None and len(samples) >= max_samples:
+                    break
+        segment = []
+
+    for row in rows:
         if not row:
             continue
+        if reset_col is not None and row[reset_col].strip() == "1" and segment:
+            flush_segment()
+            if max_samples is not None and len(samples) >= max_samples:
+                break
+        if valid_col is not None and row[valid_col].strip() != "1":
+            continue
         try:
-            data.append([float(row[c]) for c in angle_cols])
+            segment.append([float(row[c]) for c in q_cols])
         except ValueError:
             continue
 
-    if len(data) < seq_len:
-        return []
-
-    arr = torch.tensor(data, dtype=torch.float32)  # (T_total, N_cols)
-    samples: List[Dict[str, torch.Tensor]] = []
-    for start in range(0, arr.shape[0] - seq_len + 1, seq_len):
-        th = arr[start : start + seq_len]
-        th_d, om_d = _smooth_reference(th, dt=dt)
-        samples.append({"theta": th, "theta_d": th_d, "omega_d": om_d})
+    if max_samples is None or len(samples) < max_samples:
+        flush_segment()
     return samples
 
 
 def load_tlgms_dataset(
     path: str,
     dt: float = 1.0 / 30.0,
-    seq_len: int = 300,
+    seq_len: int = 200,
+    max_train_samples: Optional[int] = 160,
+    max_val_samples: Optional[int] = 80,
 ) -> Tuple[List[Dict[str, torch.Tensor]], List[Dict[str, torch.Tensor]]]:
     """
     Charge les fichiers CSV depuis data/TL-GMS_dataset.zip ou un dossier de CSVs.
@@ -108,30 +127,33 @@ def load_tlgms_dataset(
     train_samples: List[Dict[str, torch.Tensor]] = []
     val_samples: List[Dict[str, torch.Tensor]] = []
 
+    def handle_stream(name: str, text: io.TextIOBase):
+        lower = name.lower()
+        if "bias" in lower:
+            return
+        is_val = any(k in lower for k in ("val", "test", "trial", "dev"))
+        if is_val:
+            rem = None if max_val_samples is None else max(0, max_val_samples - len(val_samples))
+            if rem != 0:
+                val_samples.extend(_parse_tlgms_csv(text, dt=dt, seq_len=seq_len, max_samples=rem))
+        else:
+            rem = None if max_train_samples is None else max(0, max_train_samples - len(train_samples))
+            if rem != 0:
+                train_samples.extend(_parse_tlgms_csv(text, dt=dt, seq_len=seq_len, max_samples=rem))
+
     if p.is_file() and p.suffix.lower() == ".zip":
         with zipfile.ZipFile(p, "r") as zf:
             csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv") and not n.startswith("__MACOSX")]
             for name in sorted(csv_names):
                 with zf.open(name) as raw:
-                    text = io.TextIOWrapper(raw, encoding="utf-8", errors="replace")
-                    parsed = _parse_tlgms_csv(text, dt=dt, seq_len=seq_len)
-                lower = name.lower()
-                if "val" in lower or "test" in lower or "trial" in lower or "dev" in lower:
-                    val_samples.extend(parsed)
-                else:
-                    train_samples.extend(parsed)
+                    handle_stream(name, io.TextIOWrapper(raw, encoding="utf-8", errors="replace"))
     elif p.is_dir():
         for csv_path in sorted(p.rglob("*.csv")):
             with open(csv_path, "r", encoding="utf-8", errors="replace") as f:
-                parsed = _parse_tlgms_csv(f, dt=dt, seq_len=seq_len)
-            lower = csv_path.name.lower()
-            if "val" in lower or "test" in lower or "trial" in lower or "dev" in lower:
-                val_samples.extend(parsed)
-            else:
-                train_samples.extend(parsed)
+                handle_stream(csv_path.name, f)
     else:
         with open(p, "r", encoding="utf-8", errors="replace") as f:
-            train_samples.extend(_parse_tlgms_csv(f, dt=dt, seq_len=seq_len))
+            handle_stream(p.name, f)
 
     if not val_samples and len(train_samples) >= 5:
         split = int(0.8 * len(train_samples))
