@@ -12,15 +12,17 @@ import argparse
 import copy
 import csv
 import io
+import random
 import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
+from torch.optim.lr_scheduler import CosineAnnealingLR
 from torch.utils.data import DataLoader
 
-from multijoints import LatentSDESystem, load_config, train_one_epoch, validate
+from multijoints import LatentSDESystem, load_config, save_checkpoint, train_one_epoch, validate
 
 
 def _smooth_reference(theta: torch.Tensor, dt: float, kernel_size: int = 9) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -169,8 +171,9 @@ def _parse_tlgms_torque_csv(
     max_samples: Optional[int] = None,
     min_peak_vel: float = 0.05,
     joint_col_name: str = "q2",
+    seed: int = 42,
 ) -> List[Dict[str, torch.Tensor]]:
-    """Parse un CSV TL-GMS pour la supervision directe du couple de frottement (target en N·m)."""
+    """Parse un CSV TL-GMS avec échantillonnage uniforme (réservoir) sur tous les runs."""
     rows = csv.reader(reader_lines)
     headers = next(rows, None)
     if not headers:
@@ -186,10 +189,22 @@ def _parse_tlgms_torque_csv(
     valid_idx = lowered.index("valid") if "valid" in lowered else None
     reset_idx = lowered.index("reset") if "reset" in lowered else None
 
+    rng = random.Random(seed)
     samples: List[Dict[str, torch.Tensor]] = []
+    seen = 0
     seg_q: List[float] = []
     seg_v: List[float] = []
     seg_tau: List[float] = []
+
+    def add_sample(sample: Dict[str, torch.Tensor]):
+        nonlocal seen
+        seen += 1
+        if max_samples is None or len(samples) < max_samples:
+            samples.append(sample)
+        else:
+            j = rng.randrange(seen)
+            if j < max_samples:
+                samples[j] = sample
 
     def flush():
         nonlocal seg_q, seg_v, seg_tau
@@ -201,13 +216,11 @@ def _parse_tlgms_torque_csv(
                 v_win = v_t[start : start + seq_len]
                 if v_win.abs().max().item() < min_peak_vel:
                     continue
-                samples.append({
+                add_sample({
                     "theta": q_t[start : start + seq_len],
                     "omega": v_win,
                     "tau_target": tau_t[start : start + seq_len],
                 })
-                if max_samples is not None and len(samples) >= max_samples:
-                    break
         seg_q, seg_v, seg_tau = [], [], []
 
     for row in rows:
@@ -215,8 +228,6 @@ def _parse_tlgms_torque_csv(
             continue
         if reset_idx is not None and row[reset_idx].strip() == "1" and seg_q:
             flush()
-            if max_samples is not None and len(samples) >= max_samples:
-                break
         if valid_idx is not None and row[valid_idx].strip() != "1":
             continue
         try:
@@ -226,16 +237,15 @@ def _parse_tlgms_torque_csv(
         except ValueError:
             continue
 
-    if max_samples is None or len(samples) < max_samples:
-        flush()
+    flush()
     return samples
 
 
 def load_tlgms_torque_dataset(
     path: str,
     seq_len: int = 150,
-    max_train_samples: Optional[int] = 240,
-    max_val_samples: Optional[int] = 120,
+    max_train_samples: Optional[int] = 600,
+    max_val_samples: Optional[int] = 200,
     min_peak_vel: float = 0.05,
 ) -> Tuple[List[Dict[str, torch.Tensor]], List[Dict[str, torch.Tensor]]]:
     """Charge J2_train.csv et J2_validation.csv pour l'identification directe de tau_f (N·m)."""
@@ -365,6 +375,8 @@ def main():
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=3e-3)
+    parser.add_argument("--weight-decay", type=float, default=1e-3)
+    parser.add_argument("--patience", type=int, default=6)
     parser.add_argument("--tau-max", type=float, default=12.0)
     args = parser.parse_args()
 
@@ -379,8 +391,17 @@ def main():
         val_loader = DataLoader(val_ds, batch_size=max(1, len(val_ds)), shuffle=False)
         print(f"Dataset=tlgms-torque (J2) | train={len(train_ds)} | val={len(val_ds)} | tau_max={args.tau_max} Nm")
         print("Baseline val:", evaluate_torque(model, val_loader))
-        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+
+        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+        scheduler = CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-5)
+        sigma0_init = float(cfg["model"]["sde"]["sigma0_init"])
+        best_rmse = float("inf")
+        best_metrics: Dict[str, float] = {}
+        stale_epochs = 0
+
         for ep in range(1, args.epochs + 1):
+            progress = ep / args.epochs
+            model.sigma0.fill_(sigma0_init * (1.0 - progress) ** 2)
             model.train()
             total_mse, nb = 0.0, 0
             for batch in train_loader:
@@ -392,11 +413,24 @@ def main():
                 optimizer.step()
                 total_mse += float(loss.item())
                 nb += 1
+            scheduler.step()
             metrics = evaluate_torque(model, val_loader)
+            if metrics["rmse_nm"] < best_rmse:
+                best_rmse = metrics["rmse_nm"]
+                best_metrics = metrics
+                stale_epochs = 0
+                Path("checkpoints").mkdir(exist_ok=True)
+                save_checkpoint(model, optimizer, scheduler, ep, cfg, "checkpoints/best_tlgms_torque.pt")
+            else:
+                stale_epochs += 1
+
             print(
-                f"Epoch {ep:2d} | train_mse={total_mse / max(nb, 1):.4f} | "
+                f"Epoch {ep:2d} | lr={scheduler.get_last_lr()[0]:.5f} | train_mse={total_mse / max(nb, 1):.4f} | "
                 f"val_rmse={metrics['rmse_nm']:.4f} Nm | val_mae={metrics['mae_nm']:.4f} Nm | R2={metrics['r2']:.4f}"
             )
+            if stale_epochs >= args.patience:
+                print(f"Early stopping à l'époque {ep} (meilleur val_rmse={best_rmse:.4f} Nm, R2={best_metrics['r2']:.4f})")
+                break
         return
 
     if args.dataset == "tlgms":
