@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RoboticJoint — Latent SDE Friction Modeling &amp; 6-DoF Control</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --primary: #4facfe;
+        --secondary: #00f2fe;
+        --accent: #a855f7;
+        --success: #10b981;
+        --bg-dark: #090c15;
+        --bg-card: rgba(20, 26, 45, 0.72);
+        --border: rgba(79, 172, 254, 0.22);
+        --text: #f3f4f6;
+        --dim: #9ca3af;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+        background: radial-gradient(circle at 50% 8%, #151a38 0%, #090c15 100%);
+        color: var(--text);
+        line-height: 1.65;
+        padding: 40px 20px 64px;
+        min-height: 100vh;
+      }
+
+      .container {
+        max-width: 1140px;
+        margin: 0 auto;
+      }
+
+      .hero {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 2.75rem 2.25rem;
+        margin-bottom: 2rem;
+        backdrop-filter: blur(16px);
+        box-shadow: 0 20px 45px rgba(0, 0, 0, 0.45);
+        text-align: center;
+      }
+
+      .badge {
+        display: inline-block;
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--secondary);
+        background: rgba(0, 242, 254, 0.1);
+        border: 1px solid rgba(0, 242, 254, 0.28);
+        padding: 0.3rem 0.85rem;
+        border-radius: 999px;
+        margin-bottom: 1rem;
+      }
+
+      h1 {
+        font-size: clamp(1.9rem, 3.6vw, 2.75rem);
+        font-weight: 700;
+        background: linear-gradient(135deg, var(--primary), var(--secondary));
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin-bottom: 0.75rem;
+      }
+
+      .subtitle {
+        max-width: 760px;
+        margin: 0 auto 1.5rem;
+        color: var(--dim);
+        font-size: 1.05rem;
+      }
+
+      .cta-row {
+        display: flex;
+        justify-content: center;
+        gap: 1rem;
+        flex-wrap: wrap;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.65rem 1.3rem;
+        border-radius: 10px;
+        font-weight: 600;
+        font-size: 0.92rem;
+        text-decoration: none;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+      }
+
+      .btn:hover {
+        transform: translateY(-2px);
+      }
+
+      .btn-primary {
+        background: linear-gradient(135deg, var(--primary), var(--secondary));
+        color: #06101f;
+      }
+
+      .btn-outline {
+        border: 1px solid var(--border);
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.03);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 1.25rem;
+        margin-bottom: 2rem;
+      }
+
+      .card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 1.5rem;
+        backdrop-filter: blur(12px);
+      }
+
+      .metric-val {
+        font-size: 2rem;
+        font-weight: 700;
+        color: var(--secondary);
+        font-family: "JetBrains Mono", monospace;
+      }
+
+      .metric-label {
+        font-size: 0.88rem;
+        color: var(--dim);
+        margin-top: 0.25rem;
+      }
+
+      h2 {
+        font-size: 1.35rem;
+        margin-bottom: 1rem;
+        color: var(--primary);
+      }
+
+      h3 {
+        font-size: 1.05rem;
+        margin-bottom: 0.5rem;
+        color: var(--text);
+      }
+
+      p,
+      li {
+        color: var(--dim);
+        font-size: 0.95rem;
+      }
+
+      ul {
+        padding-left: 1.2rem;
+      }
+
+      li {
+        margin-bottom: 0.45rem;
+      }
+
+      .eq-box {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 0.88rem;
+        background: rgba(9, 12, 21, 0.85);
+        border: 1px solid rgba(168, 85, 247, 0.3);
+        border-radius: 12px;
+        padding: 1rem 1.25rem;
+        color: #e9d5ff;
+        overflow-x: auto;
+        margin: 0.85rem 0;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 0.75rem;
+        font-size: 0.92rem;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 0.75rem 0.9rem;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      th {
+        color: var(--primary);
+        font-weight: 600;
+      }
+
+      td.mono {
+        font-family: "JetBrains Mono", monospace;
+        color: var(--text);
+      }
+
+      .section {
+        margin-bottom: 2rem;
+      }
+
+      footer {
+        text-align: center;
+        color: var(--dim);
+        font-size: 0.85rem;
+        margin-top: 2.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <section class="hero">
+        <span class="badge">PyTorch + MuJoCo · Physics-Guided Robotics</span>
+        <h1>RoboticJoint — Latent SDE Friction &amp; 6-DoF Control</h1>
+        <p class="subtitle">
+          Hybrid neural-physical identification and closed-loop compensation of nonlinear joint friction
+          (stick-slip, hysteresis, temperature &amp; payload effects), paired with differentiable 1/2/6-DoF
+          kinematics and MuJoCo computed-torque control.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/wwebtvmedia/roboticjoint" target="_blank" rel="noopener">
+            GitHub Repository
+          </a>
+          <a class="btn btn-outline" href="#benchmarks">Benchmarks</a>
+          <a class="btn btn-outline" href="#algorithm">Algorithm</a>
+        </div>
+      </section>
+
+      <section class="grid">
+        <div class="card">
+          <div class="metric-val">R² = 0.9604</div>
+          <div class="metric-label">JAKA MiniCobo J2 Validation (MAE 0.355 N·m)</div>
+        </div>
+        <div class="card">
+          <div class="metric-val">R² = 0.9269</div>
+          <div class="metric-label">Zero-Shot Unfiltered Real-Time Trial (54,900 pts)</div>
+        </div>
+        <div class="card">
+          <div class="metric-val">R² = 0.9844</div>
+          <div class="metric-label">JAKA MiniCobo J3 Elbow (MAE 0.183 N·m)</div>
+        </div>
+        <div class="card">
+          <div class="metric-val">-29.8%</div>
+          <div class="metric-label">Closed-Loop Stribeck Friction Error in MuJoCo 6-DoF</div>
+        </div>
+      </section>
+
+      <section id="algorithm" class="card section">
+        <h2>Algorithm &amp; Mathematical Architecture</h2>
+        <p>
+          Each joint maintains a stochastic latent state <strong>z<sub>t</sub></strong> that models hysteretic friction
+          memory, conditioned on joint velocity <strong>ω<sub>t</sub></strong> and physical context
+          <strong>c<sub>t</sub> = (temperature, load)</strong>:
+        </p>
+        <div class="eq-box">
+          dz_t = (-α(ω_t)·z_t + f_θ(z_t, ω_t, tanh(ω_t / 0.02), c_t)) dt + σ(ω_t) dW_t<br />
+          τ_f(z_t, ω_t, c_t) = τ_max · tanh(g_φ(z_t, ω_t, c_t))
+        </div>
+        <ul>
+          <li><strong>Positivity guarantees:</strong> α(ω) = α₀ + α₁|ω| and σ(ω) = σ₀ exp(-β|ω|) use <code>softplus</code> parameterization.</li>
+          <li><strong>Semi-implicit Euler–Maruyama:</strong> unconditionally stable latent updates with causal 64-step warm-start encoding.</li>
+          <li><strong>MuJoCo Computed Torque:</strong> <code>τ_ctrl = M(q)q̈_d + C(q,q̇)q̇ + g(q) + K(θ_d - θ) + D(ω_d - ω) + τ_f</code> via <code>mj_fullM</code> and <code>qfrc_bias</code>.</li>
+          <li><strong>Differentiable Kinematics:</strong> 1-DoF, 2-DoF (XY planar), and 6-DoF FK/Jacobian/IK verified against MuJoCo <code>ee_site</code> (&lt; 10⁻⁶ m).</li>
+        </ul>
+      </section>
+
+      <section id="benchmarks" class="card section">
+        <h2>Verified Benchmarks</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Experiment</th>
+              <th>Dataset / Simulator</th>
+              <th>RMSE</th>
+              <th>MAE</th>
+              <th>R² / Gain</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Shoulder Joint J2 (30 Hz)</td>
+              <td>TL-GMS <code>J2_validation.csv</code> (172 seg.)</td>
+              <td class="mono">0.5847 N·m</td>
+              <td class="mono">0.3554 N·m</td>
+              <td class="mono">R² = 0.9604</td>
+            </tr>
+            <tr>
+              <td>J2 Unfiltered Real-Time</td>
+              <td>TL-GMS <code>J2_robot_trial.csv</code> (54,900 pts)</td>
+              <td class="mono">0.9765 N·m</td>
+              <td class="mono">0.5918 N·m</td>
+              <td class="mono">R² = 0.9269</td>
+            </tr>
+            <tr>
+              <td>Elbow Joint J3 (30 Hz)</td>
+              <td>TL-GMS <code>J3_development.csv</code> (34 seg.)</td>
+              <td class="mono">0.2312 N·m</td>
+              <td class="mono">0.1827 N·m</td>
+              <td class="mono">R² = 0.9844</td>
+            </tr>
+            <tr>
+              <td>6-DoF Closed-Loop Control</td>
+              <td>MuJoCo + Stribeck + Computed Torque</td>
+              <td class="mono">0.0172 → 0.0121 rad</td>
+              <td class="mono">0.0135 → 0.0094 rad</td>
+              <td class="mono">-29.8% error</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <footer>
+        RoboticJoint · 18/18 automated regression tests passing (<code>pytest -v</code>)
+      </footer>
+    </div>
+  </body>
+</html>

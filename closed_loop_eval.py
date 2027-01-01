@@ -33,6 +33,7 @@ def rollout_with_plant_friction(
     bridge: MuJoCoArmBridge,
     theta_d: np.ndarray,
     omega_d: np.ndarray,
+    alpha_d: np.ndarray = None,
     compensate: bool = False,
     apply_plant_friction: bool = True,
 ) -> Dict[str, np.ndarray]:
@@ -65,6 +66,8 @@ def rollout_with_plant_friction(
 
             if t < T - 1:
                 tau_cmd = bridge.K_np * (theta_d[t] - th) + bridge.D_np * (omega_d[t] - om)
+                if alpha_d is not None:
+                    tau_cmd = tau_cmd + bridge.get_mass_matrix() @ alpha_d[t]
                 tau_ctrl = tau_cmd + tau_comp - tau_plant + bridge.mj_data.qfrc_bias[bridge.qvel_ids]
                 bridge.mj_data.ctrl[bridge.act_ids] = tau_ctrl
                 mujoco.mj_step(bridge.mj_model, bridge.mj_data)
@@ -137,12 +140,14 @@ def run_closed_loop_benchmark(epochs: int = 25) -> Tuple[Dict[str, float], Dict[
     freqs = np.array([0.25, 0.30, 0.35, 0.40, 0.45, 0.50], dtype=np.float32)
     amps = np.array([0.5, 0.45, 0.45, 0.35, 0.3, 0.25], dtype=np.float32)
     phase = 2.0 * np.pi * t[:, None] * freqs[None, :] + 0.4
+    w = 2.0 * np.pi * freqs[None, :]
     theta_test = amps[None, :] * np.sin(phase)
-    omega_test = amps[None, :] * (2.0 * np.pi * freqs[None, :]) * np.cos(phase)
+    omega_test = amps[None, :] * w * np.cos(phase)
+    alpha_test = -amps[None, :] * (w ** 2) * np.sin(phase)
 
-    hist_ideal = rollout_with_plant_friction(bridge, theta_test, omega_test, compensate=False, apply_plant_friction=False)
-    hist_nocomp = rollout_with_plant_friction(bridge, theta_test, omega_test, compensate=False, apply_plant_friction=True)
-    hist_comp = rollout_with_plant_friction(bridge, theta_test, omega_test, compensate=True, apply_plant_friction=True)
+    hist_ideal = rollout_with_plant_friction(bridge, theta_test, omega_test, alpha_d=alpha_test, compensate=False, apply_plant_friction=False)
+    hist_nocomp = rollout_with_plant_friction(bridge, theta_test, omega_test, alpha_d=alpha_test, compensate=False, apply_plant_friction=True)
+    hist_comp = rollout_with_plant_friction(bridge, theta_test, omega_test, alpha_d=alpha_test, compensate=True, apply_plant_friction=True)
 
     return (
         tracking_metrics(hist_ideal["theta"], theta_test),

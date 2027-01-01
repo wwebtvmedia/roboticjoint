@@ -72,6 +72,12 @@ class MuJoCoArmBridge:
             self.mj_data.qvel[self.qvel_ids] = np.asarray(qvel, dtype=np.float64)
         mujoco.mj_forward(self.mj_model, self.mj_data)
 
+    def get_mass_matrix(self) -> np.ndarray:
+        """Retourne la matrice d'inertie complète M(q) (n_joints, n_joints)."""
+        M = np.zeros((self.mj_model.nv, self.mj_model.nv), dtype=np.float64)
+        mujoco.mj_fullM(self.mj_model, self.mj_data, M)
+        return M[np.ix_(self.qvel_ids, self.qvel_ids)]
+
     def get_state(self):
         theta = self.mj_data.qpos[self.qpos_ids].copy()
         omega = self.mj_data.qvel[self.qvel_ids].copy()
@@ -86,17 +92,22 @@ class MuJoCoArmBridge:
         friction_mode: str = "simulate",
         use_gravity_comp: bool = True,
         noise: bool = False,
+        alpha_d: Optional[np.ndarray] = None,
     ):
         """
-        Exécute un pas MuJoCo avec contrôle PD + friction Latent SDE.
+        Exécute un pas MuJoCo avec contrôle PD (+ couple calculé optionnel) + friction Latent SDE.
 
         friction_mode :
           - "simulate"   : applique (tau_cmd - tau_f) pour simuler la friction apprise
           - "compensate" : applique (tau_cmd + tau_f) pour compenser la friction réelle
           - "none"       : contrôle PD pur sans terme SDE
+        alpha_d :
+          - Accélération désirée q̈_d (n_joints,) pour ajouter M(q) q̈_d (computed torque).
         """
         theta_np, omega_np = self.get_state()
         tau_cmd = self.K_np * (theta_d - theta_np) + self.D_np * (omega_d - omega_np)
+        if alpha_d is not None:
+            tau_cmd = tau_cmd + self.get_mass_matrix() @ alpha_d
 
         if friction_mode == "none":
             tau_f_np = np.zeros(self.n_joints, dtype=np.float64)
@@ -139,6 +150,7 @@ class MuJoCoArmBridge:
         friction_mode: str = "simulate",
         use_gravity_comp: bool = True,
         noise: bool = False,
+        alpha_d: Optional[np.ndarray] = None,
     ) -> Dict[str, np.ndarray]:
         """
         Simule une trajectoire complète (T, n_joints) dans MuJoCo.
@@ -182,6 +194,7 @@ class MuJoCoArmBridge:
                     friction_mode=friction_mode,
                     use_gravity_comp=use_gravity_comp,
                     noise=noise,
+                    alpha_d=alpha_d[t] if alpha_d is not None else None,
                 )
 
         return hist
