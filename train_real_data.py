@@ -163,6 +163,156 @@ def load_tlgms_dataset(
     return train_samples, val_samples
 
 
+def _parse_tlgms_torque_csv(
+    reader_lines: io.TextIOBase,
+    seq_len: int = 150,
+    max_samples: Optional[int] = None,
+    min_peak_vel: float = 0.05,
+    joint_col_name: str = "q2",
+) -> List[Dict[str, torch.Tensor]]:
+    """Parse un CSV TL-GMS pour la supervision directe du couple de frottement (target en N·m)."""
+    rows = csv.reader(reader_lines)
+    headers = next(rows, None)
+    if not headers:
+        return []
+
+    lowered = [h.strip().lower() for h in headers]
+    if joint_col_name not in lowered or "velocity" not in lowered or "target" not in lowered:
+        raise ValueError(f"Colonnes requises manquantes dans {headers}")
+
+    q_idx = lowered.index(joint_col_name)
+    v_idx = lowered.index("velocity")
+    t_idx = lowered.index("target")
+    valid_idx = lowered.index("valid") if "valid" in lowered else None
+    reset_idx = lowered.index("reset") if "reset" in lowered else None
+
+    samples: List[Dict[str, torch.Tensor]] = []
+    seg_q: List[float] = []
+    seg_v: List[float] = []
+    seg_tau: List[float] = []
+
+    def flush():
+        nonlocal seg_q, seg_v, seg_tau
+        if len(seg_q) >= seq_len:
+            q_t = torch.tensor(seg_q, dtype=torch.float32).unsqueeze(-1)
+            v_t = torch.tensor(seg_v, dtype=torch.float32).unsqueeze(-1)
+            tau_t = torch.tensor(seg_tau, dtype=torch.float32).unsqueeze(-1)
+            for start in range(0, q_t.shape[0] - seq_len + 1, seq_len):
+                v_win = v_t[start : start + seq_len]
+                if v_win.abs().max().item() < min_peak_vel:
+                    continue
+                samples.append({
+                    "theta": q_t[start : start + seq_len],
+                    "omega": v_win,
+                    "tau_target": tau_t[start : start + seq_len],
+                })
+                if max_samples is not None and len(samples) >= max_samples:
+                    break
+        seg_q, seg_v, seg_tau = [], [], []
+
+    for row in rows:
+        if not row:
+            continue
+        if reset_idx is not None and row[reset_idx].strip() == "1" and seg_q:
+            flush()
+            if max_samples is not None and len(samples) >= max_samples:
+                break
+        if valid_idx is not None and row[valid_idx].strip() != "1":
+            continue
+        try:
+            seg_q.append(float(row[q_idx]))
+            seg_v.append(float(row[v_idx]))
+            seg_tau.append(float(row[t_idx]))
+        except ValueError:
+            continue
+
+    if max_samples is None or len(samples) < max_samples:
+        flush()
+    return samples
+
+
+def load_tlgms_torque_dataset(
+    path: str,
+    seq_len: int = 150,
+    max_train_samples: Optional[int] = 240,
+    max_val_samples: Optional[int] = 120,
+    min_peak_vel: float = 0.05,
+) -> Tuple[List[Dict[str, torch.Tensor]], List[Dict[str, torch.Tensor]]]:
+    """Charge J2_train.csv et J2_validation.csv pour l'identification directe de tau_f (N·m)."""
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"Fichier TL-GMS introuvable : {p}")
+
+    train_samples: List[Dict[str, torch.Tensor]] = []
+    val_samples: List[Dict[str, torch.Tensor]] = []
+
+    with zipfile.ZipFile(p, "r") as zf:
+        if "J2_train.csv" in zf.namelist():
+            with zf.open("J2_train.csv") as raw:
+                train_samples = _parse_tlgms_torque_csv(
+                    io.TextIOWrapper(raw, encoding="utf-8", errors="replace"),
+                    seq_len=seq_len,
+                    max_samples=max_train_samples,
+                    min_peak_vel=min_peak_vel,
+                )
+        val_name = "J2_validation.csv" if "J2_validation.csv" in zf.namelist() else "J2_development.csv"
+        if val_name in zf.namelist():
+            with zf.open(val_name) as raw:
+                val_samples = _parse_tlgms_torque_csv(
+                    io.TextIOWrapper(raw, encoding="utf-8", errors="replace"),
+                    seq_len=seq_len,
+                    max_samples=max_val_samples,
+                    min_peak_vel=min_peak_vel,
+                )
+    return train_samples, val_samples
+
+
+def rollout_friction_torque(
+    model: LatentSDESystem,
+    theta: torch.Tensor,
+    omega: torch.Tensor,
+    noise: bool = True,
+) -> torch.Tensor:
+    """Prédit tau_f(t) sur une trajectoire (B, T, 1) via l'encodeur causal et latent_step."""
+    z = model.encode_window(theta[:, :1], omega[:, :1])
+    preds = []
+    T = theta.shape[1]
+    for t in range(T):
+        preds.append(model.predict_friction(z, omega[:, t], joint_count=1))
+        if t < T - 1:
+            z = model.latent_step(z, omega[:, t + 1], noise=noise)
+    return torch.stack(preds, dim=1)
+
+
+@torch.no_grad()
+def evaluate_torque(model: LatentSDESystem, loader: DataLoader) -> Dict[str, float]:
+    model.eval()
+    sq_err = 0.0
+    abs_err = 0.0
+    n_pts = 0
+    all_targets = []
+    all_preds = []
+    for batch in loader:
+        pred = rollout_friction_torque(model, batch["theta"], batch["omega"], noise=False)
+        tgt = batch["tau_target"]
+        diff = pred - tgt
+        sq_err += float((diff ** 2).sum().item())
+        abs_err += float(diff.abs().sum().item())
+        n_pts += int(tgt.numel())
+        all_targets.append(tgt.reshape(-1))
+        all_preds.append(pred.reshape(-1))
+    if n_pts == 0:
+        return {"rmse_nm": 0.0, "mae_nm": 0.0, "r2": 0.0}
+    y = torch.cat(all_targets)
+    var = float(((y - y.mean()) ** 2).sum().item())
+    r2 = 1.0 - (sq_err / max(var, 1e-12))
+    return {
+        "rmse_nm": float(np.sqrt(sq_err / n_pts)),
+        "mae_nm": abs_err / n_pts,
+        "r2": r2,
+    }
+
+
 def load_robonaut_dataset(
     mat_path: str,
     dt: float = 0.02,
@@ -210,14 +360,45 @@ def make_stable_config(base_cfg: dict, dt: float, n_joints: int) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(description="Entraînement LatentSDESystem sur données réelles")
-    parser.add_argument("--dataset", choices=("tlgms", "robonaut"), default="tlgms")
+    parser.add_argument("--dataset", choices=("tlgms", "tlgms-torque", "robonaut"), default="tlgms")
     parser.add_argument("--path", default="data/TL-GMS_dataset.zip")
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=3e-3)
+    parser.add_argument("--tau-max", type=float, default=12.0)
     args = parser.parse_args()
 
     base_cfg = load_config("config.json")
+    if args.dataset == "tlgms-torque":
+        dt = 1.0 / 30.0
+        train_ds, val_ds = load_tlgms_torque_dataset(args.path)
+        cfg = make_stable_config(base_cfg, dt=dt, n_joints=1)
+        cfg["physical"]["tau_max"] = [args.tau_max]
+        model = LatentSDESystem(cfg)
+        train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True)
+        val_loader = DataLoader(val_ds, batch_size=max(1, len(val_ds)), shuffle=False)
+        print(f"Dataset=tlgms-torque (J2) | train={len(train_ds)} | val={len(val_ds)} | tau_max={args.tau_max} Nm")
+        print("Baseline val:", evaluate_torque(model, val_loader))
+        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+        for ep in range(1, args.epochs + 1):
+            model.train()
+            total_mse, nb = 0.0, 0
+            for batch in train_loader:
+                optimizer.zero_grad()
+                pred = rollout_friction_torque(model, batch["theta"], batch["omega"], noise=True)
+                loss = torch.nn.functional.mse_loss(pred, batch["tau_target"])
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
+                total_mse += float(loss.item())
+                nb += 1
+            metrics = evaluate_torque(model, val_loader)
+            print(
+                f"Epoch {ep:2d} | train_mse={total_mse / max(nb, 1):.4f} | "
+                f"val_rmse={metrics['rmse_nm']:.4f} Nm | val_mae={metrics['mae_nm']:.4f} Nm | R2={metrics['r2']:.4f}"
+            )
+        return
+
     if args.dataset == "tlgms":
         dt = 1.0 / 30.0
         train_ds, val_ds = load_tlgms_dataset(args.path, dt=dt)
