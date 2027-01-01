@@ -186,6 +186,8 @@ def _parse_tlgms_torque_csv(
     q_idx = lowered.index(joint_col_name)
     v_idx = lowered.index("velocity")
     t_idx = lowered.index("target")
+    temp_idx = lowered.index("temperature") if "temperature" in lowered else None
+    load_idx = lowered.index("load") if "load" in lowered else None
     valid_idx = lowered.index("valid") if "valid" in lowered else None
     reset_idx = lowered.index("reset") if "reset" in lowered else None
 
@@ -195,6 +197,7 @@ def _parse_tlgms_torque_csv(
     seg_q: List[float] = []
     seg_v: List[float] = []
     seg_tau: List[float] = []
+    seg_ctx: List[List[float]] = []
 
     def add_sample(sample: Dict[str, torch.Tensor]):
         nonlocal seen
@@ -207,11 +210,12 @@ def _parse_tlgms_torque_csv(
                 samples[j] = sample
 
     def flush():
-        nonlocal seg_q, seg_v, seg_tau
+        nonlocal seg_q, seg_v, seg_tau, seg_ctx
         if len(seg_q) >= seq_len:
             q_t = torch.tensor(seg_q, dtype=torch.float32).unsqueeze(-1)
             v_t = torch.tensor(seg_v, dtype=torch.float32).unsqueeze(-1)
             tau_t = torch.tensor(seg_tau, dtype=torch.float32).unsqueeze(-1)
+            ctx_t = torch.tensor(seg_ctx, dtype=torch.float32).unsqueeze(-2)  # (T, 1, 2)
             for start in range(0, q_t.shape[0] - seq_len + 1, seq_len):
                 v_win = v_t[start : start + seq_len]
                 if v_win.abs().max().item() < min_peak_vel:
@@ -220,8 +224,9 @@ def _parse_tlgms_torque_csv(
                     "theta": q_t[start : start + seq_len],
                     "omega": v_win,
                     "tau_target": tau_t[start : start + seq_len],
+                    "context": ctx_t[start : start + seq_len],
                 })
-        seg_q, seg_v, seg_tau = [], [], []
+        seg_q, seg_v, seg_tau, seg_ctx = [], [], [], []
 
     for row in rows:
         if not row:
@@ -231,9 +236,15 @@ def _parse_tlgms_torque_csv(
         if valid_idx is not None and row[valid_idx].strip() != "1":
             continue
         try:
-            seg_q.append(float(row[q_idx]))
-            seg_v.append(float(row[v_idx]))
-            seg_tau.append(float(row[t_idx]))
+            q_val = float(row[q_idx])
+            v_val = float(row[v_idx])
+            tau_val = float(row[t_idx])
+            temp_val = float(row[temp_idx]) if temp_idx is not None else 0.0
+            load_val = float(row[load_idx]) if load_idx is not None else 0.0
+            seg_q.append(q_val)
+            seg_v.append(v_val)
+            seg_tau.append(tau_val)
+            seg_ctx.append([temp_val, load_val])
         except ValueError:
             continue
 
@@ -274,6 +285,14 @@ def load_tlgms_torque_dataset(
                     max_samples=max_val_samples,
                     min_peak_vel=min_peak_vel,
                 )
+    if train_samples:
+        ctx_cat = torch.cat([s["context"] for s in train_samples], dim=0)
+        mean = ctx_cat.mean(dim=0, keepdim=True)
+        std = ctx_cat.std(dim=0, keepdim=True).clamp_min(1e-6)
+        for s in train_samples:
+            s["context"] = (s["context"] - mean) / std
+        for s in val_samples:
+            s["context"] = (s["context"] - mean) / std
     return train_samples, val_samples
 
 
@@ -281,6 +300,7 @@ def rollout_friction_torque(
     model: LatentSDESystem,
     theta: torch.Tensor,
     omega: torch.Tensor,
+    context: Optional[torch.Tensor] = None,
     noise: bool = True,
 ) -> torch.Tensor:
     """Prédit tau_f(t) sur une trajectoire (B, T, 1) via l'encodeur causal et latent_step."""
@@ -288,7 +308,8 @@ def rollout_friction_torque(
     preds = []
     T = theta.shape[1]
     for t in range(T):
-        preds.append(model.predict_friction(z, omega[:, t], joint_count=1))
+        ctx_t = context[:, t] if context is not None else None
+        preds.append(model.predict_friction(z, omega[:, t], joint_count=1, context=ctx_t))
         if t < T - 1:
             z = model.latent_step(z, omega[:, t + 1], noise=noise)
     return torch.stack(preds, dim=1)
@@ -303,7 +324,9 @@ def evaluate_torque(model: LatentSDESystem, loader: DataLoader) -> Dict[str, flo
     all_targets = []
     all_preds = []
     for batch in loader:
-        pred = rollout_friction_torque(model, batch["theta"], batch["omega"], noise=False)
+        pred = rollout_friction_torque(
+            model, batch["theta"], batch["omega"], context=batch.get("context"), noise=False
+        )
         tgt = batch["tau_target"]
         diff = pred - tgt
         sq_err += float((diff ** 2).sum().item())
@@ -386,10 +409,11 @@ def main():
         train_ds, val_ds = load_tlgms_torque_dataset(args.path)
         cfg = make_stable_config(base_cfg, dt=dt, n_joints=1)
         cfg["physical"]["tau_max"] = [args.tau_max]
+        cfg["model"]["decoder"]["context_dim"] = 2
         model = LatentSDESystem(cfg)
         train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True)
         val_loader = DataLoader(val_ds, batch_size=max(1, len(val_ds)), shuffle=False)
-        print(f"Dataset=tlgms-torque (J2) | train={len(train_ds)} | val={len(val_ds)} | tau_max={args.tau_max} Nm")
+        print(f"Dataset=tlgms-torque (J2+temp+load) | train={len(train_ds)} | val={len(val_ds)} | tau_max={args.tau_max} Nm")
         print("Baseline val:", evaluate_torque(model, val_loader))
 
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -406,7 +430,9 @@ def main():
             total_mse, nb = 0.0, 0
             for batch in train_loader:
                 optimizer.zero_grad()
-                pred = rollout_friction_torque(model, batch["theta"], batch["omega"], noise=True)
+                pred = rollout_friction_torque(
+                    model, batch["theta"], batch["omega"], context=batch.get("context"), noise=True
+                )
                 loss = torch.nn.functional.mse_loss(pred, batch["tau_target"])
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)

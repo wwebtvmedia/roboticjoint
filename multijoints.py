@@ -91,16 +91,27 @@ class DriftNet(nn.Module):
 
 
 class Decoder(nn.Module):
-    def __init__(self, z_dim: int = 3, hidden: int = 32):
+    def __init__(self, z_dim: int = 3, hidden: int = 32, context_dim: int = 0):
         super().__init__()
+        self.context_dim = context_dim
         self.net = nn.Sequential(
-            nn.Linear(z_dim + 1, hidden),
+            nn.Linear(z_dim + 1 + context_dim, hidden),
             nn.SiLU(),
             nn.Linear(hidden, 1),
         )
 
-    def forward(self, z: torch.Tensor, omega: torch.Tensor) -> torch.Tensor:
-        x = torch.cat([z, omega.unsqueeze(-1)], dim=-1)
+    def forward(
+        self,
+        z: torch.Tensor,
+        omega: torch.Tensor,
+        context: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        parts = [z, omega.unsqueeze(-1)]
+        if self.context_dim > 0:
+            if context is None:
+                context = torch.zeros(*z.shape[:-1], self.context_dim, dtype=z.dtype, device=z.device)
+            parts.append(context)
+        x = torch.cat(parts, dim=-1)
         return self.net(x).squeeze(-1)
 
 
@@ -161,7 +172,11 @@ class LatentSDESystem(nn.Module):
             hidden=mod["encoder"]["hidden"],
         )
         self.drift = DriftNet(z_dim=self.z_dim, hidden=mod["drift"]["hidden"])
-        self.decoder = Decoder(z_dim=self.z_dim, hidden=mod["decoder"]["hidden"])
+        self.decoder = Decoder(
+            z_dim=self.z_dim,
+            hidden=mod["decoder"]["hidden"],
+            context_dim=int(mod["decoder"].get("context_dim", 0)),
+        )
 
         sde = mod["sde"]
         self.raw_alpha0 = nn.Parameter(torch.tensor(_inv_softplus(sde["alpha0"])))
@@ -192,10 +207,11 @@ class LatentSDESystem(nn.Module):
         z: torch.Tensor,
         omega: torch.Tensor,
         joint_count: Optional[int] = None,
+        context: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """Retourne le couple de frottement borné par joint."""
         tau_max = self.tau_max if joint_count is None else self.tau_max[:joint_count]
-        return tau_max * torch.tanh(self.decoder(z, omega))
+        return tau_max * torch.tanh(self.decoder(z, omega, context=context))
 
     def latent_step(self, z: torch.Tensor, omega_new: torch.Tensor, noise: bool = True) -> torch.Tensor:
         """Met à jour l'état latent z selon le schéma semi-implicite d'Euler-Maruyama."""

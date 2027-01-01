@@ -69,10 +69,18 @@ class RealDataLoaderTests(unittest.TestCase):
             train_ds, val_ds = load_tlgms_torque_dataset(str(zip_path), seq_len=150)
             self.assertEqual(len(train_ds), 1)
             self.assertEqual(len(val_ds), 1)
+            self.assertEqual(train_ds[0]["context"].shape, (150, 1, 2))
             cfg = make_stable_config(load_config("config.json"), dt=1.0 / 30.0, n_joints=1)
             cfg["physical"]["tau_max"] = [12.0]
+            cfg["model"]["decoder"]["context_dim"] = 2
             model = LatentSDESystem(cfg)
-            pred = rollout_friction_torque(model, train_ds[0]["theta"].unsqueeze(0), train_ds[0]["omega"].unsqueeze(0), noise=False)
+            pred = rollout_friction_torque(
+                model,
+                train_ds[0]["theta"].unsqueeze(0),
+                train_ds[0]["omega"].unsqueeze(0),
+                context=train_ds[0]["context"].unsqueeze(0),
+                noise=False,
+            )
             self.assertEqual(pred.shape, (1, 150, 1))
             metrics = evaluate_torque(model, DataLoader(val_ds, batch_size=1))
             self.assertIn("rmse_nm", metrics)
