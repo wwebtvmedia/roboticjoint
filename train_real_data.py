@@ -277,26 +277,34 @@ def load_tlgms_torque_dataset(
     max_train_samples: Optional[int] = 600,
     max_val_samples: Optional[int] = 200,
     min_peak_vel: float = 0.05,
+    joint: str = "q2",
 ) -> Tuple[List[Dict[str, torch.Tensor]], List[Dict[str, torch.Tensor]]]:
-    """Charge J2_train.csv et J2_validation.csv pour l'identification directe de tau_f (N·m)."""
+    """Charge J2 ou J3 (*_train.csv et *_validation/development.csv) pour tau_f (N·m)."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Fichier TL-GMS introuvable : {p}")
+
+    prefix = "J3" if joint.lower() in ("q3", "j3") else "J2"
+    joint_col = "q3" if prefix == "J3" else "q2"
+    train_name = f"{prefix}_train.csv"
+    val_name = f"{prefix}_validation.csv"
 
     train_samples: List[Dict[str, torch.Tensor]] = []
     val_samples: List[Dict[str, torch.Tensor]] = []
 
     with zipfile.ZipFile(p, "r") as zf:
-        if "J2_train.csv" in zf.namelist():
-            with zf.open("J2_train.csv") as raw:
+        if train_name in zf.namelist():
+            with zf.open(train_name) as raw:
                 train_samples = _parse_tlgms_torque_csv(
                     io.TextIOWrapper(raw, encoding="utf-8", errors="replace"),
                     seq_len=seq_len,
                     window=window,
                     max_samples=max_train_samples,
                     min_peak_vel=min_peak_vel,
+                    joint_col_name=joint_col,
                 )
-        val_name = "J2_validation.csv" if "J2_validation.csv" in zf.namelist() else "J2_development.csv"
+        if val_name not in zf.namelist():
+            val_name = f"{prefix}_development.csv"
         if val_name in zf.namelist():
             with zf.open(val_name) as raw:
                 val_samples = _parse_tlgms_torque_csv(
@@ -305,6 +313,7 @@ def load_tlgms_torque_dataset(
                     window=window,
                     max_samples=max_val_samples,
                     min_peak_vel=min_peak_vel,
+                    joint_col_name=joint_col,
                 )
     if train_samples:
         ctx_cat = torch.cat([s["context"] for s in train_samples], dim=0)
@@ -434,19 +443,20 @@ def main():
     parser.add_argument("--weight-decay", type=float, default=1e-3)
     parser.add_argument("--patience", type=int, default=6)
     parser.add_argument("--tau-max", type=float, default=12.0)
+    parser.add_argument("--joint", choices=("q2", "q3"), default="q2")
     args = parser.parse_args()
 
     base_cfg = load_config("config.json")
     if args.dataset == "tlgms-torque":
         dt = 1.0 / 30.0
-        train_ds, val_ds = load_tlgms_torque_dataset(args.path)
+        train_ds, val_ds = load_tlgms_torque_dataset(args.path, joint=args.joint)
         cfg = make_stable_config(base_cfg, dt=dt, n_joints=1)
         cfg["physical"]["tau_max"] = [args.tau_max]
         cfg["model"]["decoder"]["context_dim"] = 2
         model = LatentSDESystem(cfg)
         train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True)
         val_loader = DataLoader(val_ds, batch_size=max(1, len(val_ds)), shuffle=False)
-        print(f"Dataset=tlgms-torque (J2+temp+load) | train={len(train_ds)} | val={len(val_ds)} | tau_max={args.tau_max} Nm")
+        print(f"Dataset=tlgms-torque ({args.joint}+temp+load) | train={len(train_ds)} | val={len(val_ds)} | tau_max={args.tau_max} Nm")
         print("Baseline val:", evaluate_torque(model, val_loader))
 
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -485,7 +495,8 @@ def main():
                 best_metrics = metrics
                 stale_epochs = 0
                 Path("checkpoints").mkdir(exist_ok=True)
-                save_checkpoint(model, optimizer, scheduler, ep, cfg, "checkpoints/best_tlgms_torque.pt")
+                ckpt_name = f"checkpoints/best_tlgms_{args.joint}_torque.pt" if args.joint != "q2" else "checkpoints/best_tlgms_torque.pt"
+                save_checkpoint(model, optimizer, scheduler, ep, cfg, ckpt_name)
             else:
                 stale_epochs += 1
 
