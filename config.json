@@ -1,0 +1,45 @@
+{
+  "hardware": {
+    "device": "cpu"
+  },
+  "physical": {
+    "n_joints": 6,
+    "dt": 0.002,
+    "J": [0.25, 0.25, 0.15, 0.06, 0.05, 0.03],
+    "K": [120.0, 140.0, 100.0, 50.0, 40.0, 30.0],
+    "D": [12.0, 14.0, 10.0, 5.0, 4.0, 3.0],
+    "tau_max": [3.0, 3.0, 2.0, 1.0, 0.8, 0.5]
+  },
+  "model": {
+    "z_dim": 3,
+    "window": 64,
+    "reencode_every": 0,
+    "encoder": {
+      "hidden": 96
+    },
+    "drift": {
+      "hidden": 48
+    },
+    "decoder": {
+      "hidden": 32
+    },
+    "sde": {
+      "alpha0": 2.0,
+      "alpha1": 0.5,
+      "sigma0_init": 0.08,
+      "beta": 1.0
+    }
+  },
+  "training": {
+    "n_epochs": 30,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "scheduler": {
+      "eta_min": 0.00001
+    }
+  },
+  "checkpoint": {
+    "save_dir": "checkpoints",
+    "save_every": 10
+  }
+}
