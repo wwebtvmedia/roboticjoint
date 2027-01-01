@@ -1,0 +1,75 @@
+====================================================================
+HOW TO CONTROL A TRUE ROBOTIC JOINT (howtocontroltrue.txt)
+====================================================================
+
+1. LOAD TRAINED MODEL & NORMALIZATION STATS
+--------------------------------------------------------------------
+Load the trained checkpoint in evaluation mode (no gradient, no SDE
+random noise during deterministic real-time control):
+
+  import torch
+  from multijoints import LatentSDESystem
+
+  ckpt = torch.load("checkpoints/best_tlgms_torque.pt", map_location="cpu")
+  model = LatentSDESystem(ckpt["config"])
+  model.load_state_dict(ckpt["model_state_dict"])
+  model.eval()
+
+Important:
+  - Save and reuse the exact (mean, std) computed on the training set
+    to normalize context = [temperature, load] at runtime:
+      ctx_norm = (ctx_raw - ctx_mean) / ctx_std.clamp_min(1e-6)
+
+
+2. INITIALIZE LATENT STATE (WARM-START)
+--------------------------------------------------------------------
+Before starting closed-loop compensation:
+  - Maintain a rolling buffer of the last W = 64 samples of
+    (theta, omega) in [rad] and [rad/s].
+  - At startup when the robot is stationary (omega == 0), left-pad
+    with the current angle theta_0:
+      z = model.encode_window(init_theta, init_omega)  # (1, n_joints, z_dim)
+
+
+3. REAL-TIME CLOSED-LOOP CONTROL STEP (AT PERIOD dt)
+--------------------------------------------------------------------
+At each control cycle t (running at 1/dt Hz):
+
+  a) Read encoder state:
+       theta [rad], omega [rad/s]
+     Read context (if used):
+       ctx = normalized([temperature, load])  # shape (1, n_joints, 2)
+
+  b) Predict opposing friction torque:
+       with torch.no_grad():
+           tau_f = model.predict_friction(z, omega, context=ctx)
+
+  c) Compute control torque:
+     - With Computed Torque (recommended, see mujoco_bridge.py):
+         tau_ff = M(q) @ qdd_d + C(q, qd) @ qd + g(q)
+         tau_pd = K * (theta_d - theta) + D * (omega_d - omega)
+         tau_ctrl = tau_ff + tau_pd + tau_f
+
+     - With PD + Gravity Compensation only:
+         tau_ctrl = g(q) + K * (theta_d - theta) + D * (omega_d - omega) + tau_f
+
+  d) Clamp to actuator safety limits and send command:
+       tau_ctrl = np.clip(tau_ctrl, -tau_limit, +tau_limit)
+       # Send tau_ctrl (or current I = tau_ctrl / K_t) to motor driver
+
+  e) Update latent SDE state after reading new velocity omega_new:
+       with torch.no_grad():
+           z = model.latent_step(z, omega_new, noise=False, context=ctx_next)
+
+
+4. SAFETY & SANITY CHECKS ON REAL HARDWARE
+--------------------------------------------------------------------
+  - Sign convention: tau_f is the OPPOSING friction torque.
+    * To COMPENSATE friction on a real arm: ADD +tau_f to tau_cmd.
+    * To SIMULATE friction in a frictionless sim: SUBTRACT -tau_f.
+  - Verify units: theta in [rad], omega in [rad/s], torque in [N*m].
+  - Start with a soft gain/scale (e.g., 0.3 * tau_f -> 1.0 * tau_f)
+    on the first hardware test while monitoring tracking error and
+    motor current.
+  - Ensure loop jitter stays small relative to dt, and never run
+    with noise=True during real hardware control.
