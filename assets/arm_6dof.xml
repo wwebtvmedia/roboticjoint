@@ -1,0 +1,72 @@
+<mujoco model="classical_6dof_arm">
+  <compiler angle="radian" inertiafromgeom="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
+
+  <default>
+    <joint type="hinge" damping="0.02" armature="0.05" limited="true"/>
+    <geom contype="1" conaffinity="1" friction="0.8 0.1 0.1" rgba="0.75 0.78 0.82 1"/>
+    <motor ctrllimited="true"/>
+  </default>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.12 0.16 0.22" rgb2="0.02 0.03 0.05" width="512" height="512"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.22 0.25" rgb2="0.26 0.28 0.32" width="512" height="512"/>
+    <material name="grid_mat" texture="grid" texrepeat="8 8" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="1.5 1.5 3.0" dir="-0.4 -0.4 -1" diffuse="0.9 0.9 0.9"/>
+    <geom name="floor" type="plane" size="3 3 0.1" material="grid_mat"/>
+
+    <!-- Socle fixe -->
+    <body name="base_link" pos="0 0 0.05">
+      <geom type="cylinder" size="0.12 0.05" mass="5.0" rgba="0.2 0.22 0.25 1"/>
+
+      <!-- Joint 1 : Shoulder Pan (Z) -->
+      <body name="shoulder_link" pos="0 0 0.08">
+        <joint name="joint_1" axis="0 0 1" range="-3.1416 3.1416"/>
+        <geom type="cylinder" size="0.075 0.06" mass="3.5" rgba="0.85 0.35 0.15 1"/>
+
+        <!-- Joint 2 : Shoulder Lift (Y) -->
+        <body name="upper_arm_link" pos="0 0.08 0.04">
+          <joint name="joint_2" axis="0 1 0" range="-2.356 2.356"/>
+          <geom type="capsule" fromto="0 0 0 0 0 0.40" size="0.055" mass="3.0"/>
+
+          <!-- Joint 3 : Elbow (Y) -->
+          <body name="forearm_link" pos="0 -0.06 0.40">
+            <joint name="joint_3" axis="0 1 0" range="-2.618 2.618"/>
+            <geom type="capsule" fromto="0 0 0 0 0 0.35" size="0.045" mass="2.2"/>
+
+            <!-- Joint 4 : Wrist 1 (Y) -->
+            <body name="wrist_1_link" pos="0 0.05 0.35">
+              <joint name="joint_4" axis="0 1 0" range="-3.1416 3.1416"/>
+              <geom type="cylinder" size="0.038 0.045" mass="1.0" rgba="0.2 0.22 0.25 1"/>
+
+              <!-- Joint 5 : Wrist 2 (Z) -->
+              <body name="wrist_2_link" pos="0 0 0.07">
+                <joint name="joint_5" axis="0 0 1" range="-3.1416 3.1416"/>
+                <geom type="cylinder" size="0.035 0.04" mass="0.8" rgba="0.85 0.35 0.15 1"/>
+
+                <!-- Joint 6 : Wrist 3 / End-Effector (X) -->
+                <body name="wrist_3_link" pos="0.06 0 0.03">
+                  <joint name="joint_6" axis="1 0 0" range="-3.1416 3.1416"/>
+                  <geom type="capsule" fromto="0 0 0 0.08 0 0" size="0.028" mass="0.5"/>
+                  <site name="ee_site" pos="0.09 0 0" size="0.015" rgba="0.1 0.9 0.3 1"/>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <motor name="act_1" joint="joint_1" gear="1" ctrlrange="-60 60"/>
+    <motor name="act_2" joint="joint_2" gear="1" ctrlrange="-60 60"/>
+    <motor name="act_3" joint="joint_3" gear="1" ctrlrange="-40 40"/>
+    <motor name="act_4" joint="joint_4" gear="1" ctrlrange="-20 20"/>
+    <motor name="act_5" joint="joint_5" gear="1" ctrlrange="-20 20"/>
+    <motor name="act_6" joint="joint_6" gear="1" ctrlrange="-15 15"/>
+  </actuator>
+</mujoco>
