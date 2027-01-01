@@ -165,9 +165,25 @@ def load_tlgms_dataset(
     return train_samples, val_samples
 
 
+def _make_init_window(
+    seq: torch.Tensor,
+    start: int,
+    window: int,
+) -> torch.Tensor:
+    """Extrait les `window` pas réels précédant `start` (ou réplique à gauche au début du run)."""
+    if start >= window:
+        return seq[start - window : start]
+    hist = seq[:start] if start > 0 else seq[:1]
+    pad = window - hist.shape[0]
+    if pad > 0:
+        hist = torch.cat([hist[:1].expand(pad, *hist.shape[1:]), hist], dim=0)
+    return hist
+
+
 def _parse_tlgms_torque_csv(
     reader_lines: io.TextIOBase,
     seq_len: int = 150,
+    window: int = 64,
     max_samples: Optional[int] = None,
     min_peak_vel: float = 0.05,
     joint_col_name: str = "q2",
@@ -225,6 +241,8 @@ def _parse_tlgms_torque_csv(
                     "omega": v_win,
                     "tau_target": tau_t[start : start + seq_len],
                     "context": ctx_t[start : start + seq_len],
+                    "init_theta": _make_init_window(q_t, start, window),
+                    "init_omega": _make_init_window(v_t, start, window),
                 })
         seg_q, seg_v, seg_tau, seg_ctx = [], [], [], []
 
@@ -255,6 +273,7 @@ def _parse_tlgms_torque_csv(
 def load_tlgms_torque_dataset(
     path: str,
     seq_len: int = 150,
+    window: int = 64,
     max_train_samples: Optional[int] = 600,
     max_val_samples: Optional[int] = 200,
     min_peak_vel: float = 0.05,
@@ -273,6 +292,7 @@ def load_tlgms_torque_dataset(
                 train_samples = _parse_tlgms_torque_csv(
                     io.TextIOWrapper(raw, encoding="utf-8", errors="replace"),
                     seq_len=seq_len,
+                    window=window,
                     max_samples=max_train_samples,
                     min_peak_vel=min_peak_vel,
                 )
@@ -282,6 +302,7 @@ def load_tlgms_torque_dataset(
                 val_samples = _parse_tlgms_torque_csv(
                     io.TextIOWrapper(raw, encoding="utf-8", errors="replace"),
                     seq_len=seq_len,
+                    window=window,
                     max_samples=max_val_samples,
                     min_peak_vel=min_peak_vel,
                 )
@@ -301,10 +322,15 @@ def rollout_friction_torque(
     theta: torch.Tensor,
     omega: torch.Tensor,
     context: Optional[torch.Tensor] = None,
+    init_theta: Optional[torch.Tensor] = None,
+    init_omega: Optional[torch.Tensor] = None,
     noise: bool = True,
 ) -> torch.Tensor:
-    """Prédit tau_f(t) sur une trajectoire (B, T, 1) via l'encodeur causal et latent_step."""
-    z = model.encode_window(theta[:, :1], omega[:, :1])
+    """Prédit tau_f(t) sur une trajectoire (B, T, 1) avec warm-start sur la fenêtre passée."""
+    if init_theta is not None and init_omega is not None:
+        z = model.encode_window(init_theta, init_omega)
+    else:
+        z = model.encode_window(theta[:, :1], omega[:, :1])
     preds = []
     T = theta.shape[1]
     for t in range(T):
@@ -325,7 +351,13 @@ def evaluate_torque(model: LatentSDESystem, loader: DataLoader) -> Dict[str, flo
     all_preds = []
     for batch in loader:
         pred = rollout_friction_torque(
-            model, batch["theta"], batch["omega"], context=batch.get("context"), noise=False
+            model,
+            batch["theta"],
+            batch["omega"],
+            context=batch.get("context"),
+            init_theta=batch.get("init_theta"),
+            init_omega=batch.get("init_omega"),
+            noise=False,
         )
         tgt = batch["tau_target"]
         diff = pred - tgt
@@ -431,7 +463,13 @@ def main():
             for batch in train_loader:
                 optimizer.zero_grad()
                 pred = rollout_friction_torque(
-                    model, batch["theta"], batch["omega"], context=batch.get("context"), noise=True
+                    model,
+                    batch["theta"],
+                    batch["omega"],
+                    context=batch.get("context"),
+                    init_theta=batch.get("init_theta"),
+                    init_omega=batch.get("init_omega"),
+                    noise=True,
                 )
                 loss = torch.nn.functional.mse_loss(pred, batch["tau_target"])
                 loss.backward()

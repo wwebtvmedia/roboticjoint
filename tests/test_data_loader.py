@@ -70,6 +70,8 @@ class RealDataLoaderTests(unittest.TestCase):
             self.assertEqual(len(train_ds), 1)
             self.assertEqual(len(val_ds), 1)
             self.assertEqual(train_ds[0]["context"].shape, (150, 1, 2))
+            self.assertEqual(train_ds[0]["init_theta"].shape, (64, 1))
+            self.assertEqual(train_ds[0]["init_omega"].shape, (64, 1))
             cfg = make_stable_config(load_config("config.json"), dt=1.0 / 30.0, n_joints=1)
             cfg["physical"]["tau_max"] = [12.0]
             cfg["model"]["decoder"]["context_dim"] = 2
@@ -79,6 +81,8 @@ class RealDataLoaderTests(unittest.TestCase):
                 train_ds[0]["theta"].unsqueeze(0),
                 train_ds[0]["omega"].unsqueeze(0),
                 context=train_ds[0]["context"].unsqueeze(0),
+                init_theta=train_ds[0]["init_theta"].unsqueeze(0),
+                init_omega=train_ds[0]["init_omega"].unsqueeze(0),
                 noise=False,
             )
             self.assertEqual(pred.shape, (1, 150, 1))
