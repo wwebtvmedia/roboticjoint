@@ -139,13 +139,21 @@ def identify_axis_parameters(
     tau_t = torch.tensor(tau_al, dtype=torch.float32)
     temp_t = torch.tensor(temp_centered, dtype=torch.float32)
 
-    raw_j = nn.Parameter(torch.tensor(np.log(np.expm1(0.1))))
-    raw_tc_pos = nn.Parameter(torch.tensor(1.0))
-    raw_tc_neg = nn.Parameter(torch.tensor(1.0))
-    raw_ts = nn.Parameter(torch.tensor(1.2))
-    raw_vs = nn.Parameter(torch.tensor(-2.0))
-    raw_b = nn.Parameter(torch.tensor(-1.5))
-    c_temp = nn.Parameter(torch.tensor(0.0))
+    tau_scale = max(float(np.std(tau_al)), 1e-3)
+    qdd_scale = max(float(np.std(qdd_al)), 1e-3)
+    j_init = max(0.3 * tau_scale / qdd_scale, 1e-4)
+    tc_init = max(0.4 * tau_scale, 1e-3)
+
+    def _inv_sp(x: float) -> float:
+        return float(np.log(np.expm1(max(x, 1e-5))))
+
+    raw_j = nn.Parameter(torch.tensor(_inv_sp(j_init), dtype=torch.float32))
+    raw_tc_pos = nn.Parameter(torch.tensor(_inv_sp(tc_init), dtype=torch.float32))
+    raw_tc_neg = nn.Parameter(torch.tensor(_inv_sp(tc_init), dtype=torch.float32))
+    raw_ts = nn.Parameter(torch.tensor(_inv_sp(tc_init * 1.2), dtype=torch.float32))
+    raw_vs = nn.Parameter(torch.tensor(-2.0, dtype=torch.float32))
+    raw_b = nn.Parameter(torch.tensor(_inv_sp(0.05 * tc_init), dtype=torch.float32))
+    c_temp = nn.Parameter(torch.tensor(0.0, dtype=torch.float32))
 
     opt = torch.optim.Adam([raw_j, raw_tc_pos, raw_tc_neg, raw_ts, raw_vs, raw_b, c_temp], lr=0.05)
     for _ in range(fit_steps):
