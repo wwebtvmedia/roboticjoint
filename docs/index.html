@@ -3,7 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>RoboticJoint — Latent SDE Friction Modeling &amp; 6-DoF Control</title>
+    <meta
+      name="description"
+      content="RoboticJoint: physics-guided Latent SDE for robotic joint friction identification, noise/temperature/load handling, MuJoCo 6-DoF computed-torque control, and differentiable 1/2/6-DoF kinematics."
+    />
+    <title>RoboticJoint — Latent SDE Friction Modeling, Control &amp; Benchmarks</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -16,6 +20,7 @@
         --secondary: #00f2fe;
         --accent: #a855f7;
         --success: #10b981;
+        --warning: #f59e0b;
         --bg-dark: #090c15;
         --bg-card: rgba(20, 26, 45, 0.72);
         --border: rgba(79, 172, 254, 0.22);
@@ -39,7 +44,7 @@
       }
 
       .container {
-        max-width: 1140px;
+        max-width: 1160px;
         margin: 0 auto;
       }
 
@@ -78,16 +83,16 @@
       }
 
       .subtitle {
-        max-width: 760px;
+        max-width: 800px;
         margin: 0 auto 1.5rem;
         color: var(--dim);
-        font-size: 1.05rem;
+        font-size: 1.04rem;
       }
 
       .cta-row {
         display: flex;
         justify-content: center;
-        gap: 1rem;
+        gap: 0.85rem;
         flex-wrap: wrap;
       }
 
@@ -95,12 +100,12 @@
         display: inline-flex;
         align-items: center;
         gap: 0.5rem;
-        padding: 0.65rem 1.3rem;
+        padding: 0.65rem 1.25rem;
         border-radius: 10px;
         font-weight: 600;
         font-size: 0.92rem;
         text-decoration: none;
-        transition: transform 0.15s ease, box-shadow 0.15s ease;
+        transition: transform 0.15s ease;
       }
 
       .btn:hover {
@@ -120,7 +125,14 @@
 
       .grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 1.2rem;
+        margin-bottom: 2rem;
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
         gap: 1.25rem;
         margin-bottom: 2rem;
       }
@@ -134,10 +146,17 @@
       }
 
       .metric-val {
-        font-size: 2rem;
+        font-size: 1.85rem;
         font-weight: 700;
         color: var(--secondary);
         font-family: "JetBrains Mono", monospace;
+      }
+
+      .metric-sub {
+        font-size: 0.82rem;
+        color: var(--success);
+        font-family: "JetBrains Mono", monospace;
+        margin-top: 0.2rem;
       }
 
       .metric-label {
@@ -148,13 +167,13 @@
 
       h2 {
         font-size: 1.35rem;
-        margin-bottom: 1rem;
+        margin-bottom: 0.9rem;
         color: var(--primary);
       }
 
       h3 {
-        font-size: 1.05rem;
-        margin-bottom: 0.5rem;
+        font-size: 1.04rem;
+        margin: 1rem 0 0.45rem;
         color: var(--text);
       }
 
@@ -172,9 +191,19 @@
         margin-bottom: 0.45rem;
       }
 
+      strong {
+        color: var(--text);
+      }
+
+      code {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 0.86em;
+        color: #c4b5fd;
+      }
+
       .eq-box {
         font-family: "JetBrains Mono", monospace;
-        font-size: 0.88rem;
+        font-size: 0.86rem;
         background: rgba(9, 12, 21, 0.85);
         border: 1px solid rgba(168, 85, 247, 0.3);
         border-radius: 12px;
@@ -182,19 +211,20 @@
         color: #e9d5ff;
         overflow-x: auto;
         margin: 0.85rem 0;
+        line-height: 1.75;
       }
 
       table {
         width: 100%;
         border-collapse: collapse;
         margin-top: 0.75rem;
-        font-size: 0.92rem;
+        font-size: 0.9rem;
       }
 
       th,
       td {
         text-align: left;
-        padding: 0.75rem 0.9rem;
+        padding: 0.7rem 0.85rem;
         border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       }
 
@@ -208,6 +238,12 @@
         color: var(--text);
       }
 
+      tr.highlight-row td {
+        background: rgba(0, 242, 254, 0.06);
+        color: var(--secondary);
+        font-weight: 600;
+      }
+
       .section {
         margin-bottom: 2rem;
       }
@@ -218,112 +254,200 @@
         font-size: 0.85rem;
         margin-top: 2.5rem;
       }
+
+      footer a {
+        color: var(--primary);
+        text-decoration: none;
+      }
     </style>
   </head>
   <body>
     <div class="container">
       <section class="hero">
-        <span class="badge">PyTorch + MuJoCo · Physics-Guided Robotics</span>
+        <span class="badge">PyTorch + MuJoCo + Steadywin CAN · Physics-Guided Robotics</span>
         <h1>RoboticJoint — Latent SDE Friction &amp; 6-DoF Control</h1>
         <p class="subtitle">
           Hybrid neural-physical identification and closed-loop compensation of nonlinear joint friction
-          (stick-slip, hysteresis, temperature &amp; payload effects), paired with differentiable 1/2/6-DoF
-          kinematics and MuJoCo computed-torque control.
+          (stick-slip, hysteresis, thermal drift &amp; payload effects), paired with differentiable 1/2/6-DoF
+          kinematics, MuJoCo computed-torque control, and Steadywin GIM4305-10 CAN hardware support.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/wwebtvmedia/roboticjoint" target="_blank" rel="noopener">
-            GitHub Repository
+            GitHub: wwebtvmedia/roboticjoint
           </a>
-          <a class="btn btn-outline" href="#benchmarks">Benchmarks</a>
           <a class="btn btn-outline" href="#algorithm">Algorithm</a>
+          <a class="btn btn-outline" href="#control">Control &amp; Convergence</a>
+          <a class="btn btn-outline" href="#noise-temp">Noise &amp; Temp</a>
+          <a class="btn btn-outline" href="#benchmarks">Statistics</a>
+          <a class="btn btn-outline" href="/rtdetrn6">RT-DETR-N6</a>
+          <a class="btn btn-outline" href="/tools">Back to Tools Hub</a>
         </div>
       </section>
 
+      <!-- KPI Summary -->
       <section class="grid">
         <div class="card">
           <div class="metric-val">R² = 0.9604</div>
-          <div class="metric-label">JAKA MiniCobo J2 Validation (MAE 0.355 N·m)</div>
+          <div class="metric-sub">RMSE 0.5847 N·m · NRMSE 5.27%</div>
+          <div class="metric-label">JAKA MiniCobo J2 Validation (vs 0.9061 Stribeck)</div>
         </div>
         <div class="card">
           <div class="metric-val">R² = 0.9269</div>
+          <div class="metric-sub">RMSE 0.9765 N·m · MAE 0.5918 N·m</div>
           <div class="metric-label">Zero-Shot Unfiltered Real-Time Trial (54,900 pts)</div>
         </div>
         <div class="card">
-          <div class="metric-val">R² = 0.9844</div>
-          <div class="metric-label">JAKA MiniCobo J3 Elbow (MAE 0.183 N·m)</div>
+          <div class="metric-val">R² = 0.9684</div>
+          <div class="metric-sub">RMSE 0.3883 N·m · NRMSE 5.95%</div>
+          <div class="metric-label">True Blind J3 Held-Out Runs (42 unseen seg.)</div>
         </div>
         <div class="card">
-          <div class="metric-val">-29.8%</div>
-          <div class="metric-label">Closed-Loop Stribeck Friction Error in MuJoCo 6-DoF</div>
+          <div class="metric-val">403.9 µs</div>
+          <div class="metric-sub">-29.8% Closed-Loop Friction Error</div>
+          <div class="metric-label">CPU Step Latency (~2.47 kHz) &amp; MuJoCo 6-DoF</div>
         </div>
       </section>
 
+      <!-- 1. Algorithm -->
       <section id="algorithm" class="card section">
-        <h2>Algorithm &amp; Mathematical Architecture</h2>
+        <h2>1. Algorithm Description (<code>LatentSDESystem</code>)</h2>
         <p>
-          Each joint maintains a stochastic latent state <strong>z<sub>t</sub></strong> that models hysteretic friction
-          memory, conditioned on joint velocity <strong>ω<sub>t</sub></strong> and physical context
-          <strong>c<sub>t</sub> = (temperature, load)</strong>:
+          Each joint <strong>j ∈ {1…N}</strong> maintains a continuous-time stochastic latent state
+          <strong>z<sub>t</sub> ∈ ℝ<sup>d<sub>z</sub></sup></strong> (default <code>z_dim = 3</code>) that captures
+          unmodeled hysteretic memory, pre-sliding stiction, and directional asymmetry:
         </p>
         <div class="eq-box">
-          dz_t = (-α(ω_t)·z_t + f_θ(z_t, ω_t, tanh(ω_t / 0.02), c_t)) dt + σ(ω_t) dW_t<br />
-          τ_f(z_t, ω_t, c_t) = τ_max · tanh(g_φ(z_t, ω_t, c_t))
+          dz<sub>t</sub> = ( -α(ω<sub>t</sub>)·z<sub>t</sub> + f<sub>θ</sub>(z<sub>t</sub>, ω<sub>t</sub>, tanh(ω<sub>t</sub> / 0.02), c<sub>t</sub>) ) dt + σ(ω<sub>t</sub>) dW<sub>t</sub><br />
+          z<sub>k+1</sub> = [ z<sub>k</sub> + h · f<sub>θ</sub>(z<sub>k</sub>, ω<sub>k+1</sub>, c<sub>k+1</sub>) ] / [ 1 + h · α(ω<sub>k+1</sub>) ] + [ σ(ω<sub>k+1</sub>) √h / √(1 + h·α(ω<sub>k+1</sub>)) ] · ξ<sub>k</sub><br />
+          τ<sub>f</sub>(z<sub>t</sub>, ω<sub>t</sub>, c<sub>t</sub>) = τ<sub>max</sub> ⊙ tanh( g<sub>φ</sub>(z<sub>t</sub>, ω<sub>t</sub>, c<sub>t</sub>) ) ∈ [-τ<sub>max</sub>, +τ<sub>max</sub>]
         </div>
         <ul>
-          <li><strong>Positivity guarantees:</strong> α(ω) = α₀ + α₁|ω| and σ(ω) = σ₀ exp(-β|ω|) use <code>softplus</code> parameterization.</li>
-          <li><strong>Semi-implicit Euler–Maruyama:</strong> unconditionally stable latent updates with causal 64-step warm-start encoding.</li>
-          <li><strong>MuJoCo Computed Torque:</strong> <code>τ_ctrl = M(q)q̈_d + C(q,q̇)q̇ + g(q) + K(θ_d - θ) + D(ω_d - ω) + τ_f</code> via <code>mj_fullM</code> and <code>qfrc_bias</code>.</li>
-          <li><strong>Differentiable Kinematics:</strong> 1-DoF, 2-DoF (XY planar), and 6-DoF FK/Jacobian/IK verified against MuJoCo <code>ee_site</code> (&lt; 10⁻⁶ m).</li>
+          <li><strong>Shift-Invariant Window Encoder (<code>SlidingWindowEncoder</code>):</strong> Encodes a 64-step history window of relative angles <code>(θ<sub>hist</sub> - θ<sub>hist</sub>[-1])</code> and velocities <code>ω<sub>hist</sub></code> into <code>z<sub>0</sub></code>. Using a 64-step causal warm-start instead of a cold start reduced validation MAE by <strong>15.8%</strong> (<code>0.536 → 0.451 N·m</code>).</li>
+          <li><strong>Semi-Implicit Euler–Maruyama (<code>latent_step</code>):</strong> Treats linear damping <code>-α(ω)z</code> implicitly, keeping latent updates unconditionally stable even for larger timesteps.</li>
+          <li><strong>Bounded Output Decoder (<code>Decoder</code>):</strong> Guarantees physical torque bounds via <code>τ<sub>max</sub> · tanh(·)</code>, preventing unbounded torque spikes during out-of-distribution motion.</li>
         </ul>
       </section>
 
+      <!-- 2. Control & Convergence + 3. Noise & Temperature -->
+      <section class="two-col">
+        <div id="control" class="card">
+          <h2>2. Control &amp; Convergence</h2>
+          <h3>Closed-Loop Computed Torque (<code>MuJoCoArmBridge</code>)</h3>
+          <div class="eq-box">
+            τ<sub>ctrl</sub> = M(q)q̈<sub>d</sub> + C(q,q̇)q̇ + g(q) + K(θ<sub>d</sub> - θ) + D(ω<sub>d</sub> - ω) ± τ<sub>f</sub>
+          </div>
+          <ul>
+            <li><strong>Full Rigid-Body Feedforward:</strong> Extracts exact inertia matrix <code>M(q)</code> via <code>mujoco.mj_fullM</code> and Coriolis/gravity bias <code>qfrc_bias</code>.</li>
+            <li><strong>Sign Convention:</strong> <code>+τ<sub>f</sub></code> compensates real joint friction; <code>-τ<sub>f</sub></code> injects learned friction in simulation.</li>
+            <li><strong>Symplectic Stability:</strong> Analytical integrator obeys <code>h·D/J &lt; 2</code> and <code>h²·K/J &lt; 4</code>; parameters <code>α<sub>0</sub>, α<sub>1</sub>, β &gt; 0</code> are enforced via <code>softplus</code>.</li>
+            <li><strong>Anti-Overfitting Convergence:</strong> Uniform reservoir sampling across all runs + <code>CosineAnnealingLR</code> + <code>weight_decay = 1e-3</code> + early stopping eliminated overfitting (Epoch 15 matches best Epoch 13).</li>
+            <li><strong>Differentiable Kinematics (<code>kinematics.py</code>):</strong> 1-DoF, 2-DoF (XY), and 6-DoF FK/Jacobian/IK verified against MuJoCo <code>ee_site</code> to <strong>&lt; 10<sup>-6</sup> m</strong>.</li>
+          </ul>
+        </div>
+
+        <div id="noise-temp" class="card">
+          <h2>3. Noise, Temperature &amp; Load Handling</h2>
+          <ul>
+            <li><strong>Velocity-Dependent SDE Diffusion:</strong> <code>σ(ω) = σ<sub>0</sub> · exp(-β|ω|)</code> concentrates stochastic exploration at low speeds (stick-slip regime) during training, anneals <code>σ<sub>0</sub> → 0</code> quadratically over epochs, and runs deterministically (<code>noise=False</code>) in real-time control.</li>
+            <li><strong>Smooth Zero-Crossing (<code>tanh(ω / 0.02)</code>):</strong> Replaces discontinuous <code>sign(ω)</code> in <code>DriftNet</code>, preserving gradients everywhere and preventing chattering on noisy raw velocity signals (<code>J2_robot_trial.csv</code> RMSE dropped from <code>1.2257 → 0.9765 N·m</code>).</li>
+            <li><strong>Thermal &amp; Payload Conditioning (<code>c<sub>t</sub> = [temp, load]</code>):</strong> Normalized using training-set <code>(mean, std)</code> and injected into <strong>both</strong> <code>DriftNet</code> (modulating viscous relaxation dynamics) and <code>Decoder</code> (output amplitude), lifting J2 <code>R²</code> from <code>0.9097 → 0.9604</code>.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 4. Model Statistics & Ablation -->
       <section id="benchmarks" class="card section">
-        <h2>Verified Benchmarks</h2>
+        <h2>4. Model Statistics &amp; Head-to-Head Ablation (TL-GMS JAKA MiniCobo, 30 Hz)</h2>
         <table>
           <thead>
             <tr>
-              <th>Experiment</th>
-              <th>Dataset / Simulator</th>
-              <th>RMSE</th>
-              <th>MAE</th>
-              <th>R² / Gain</th>
+              <th>Model (Identical Splits)</th>
+              <th><code>J2_validation.csv</code> (172 seg.)</th>
+              <th><code>J2_robot_trial.csv</code> (54,900 raw pts)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Shoulder Joint J2 (30 Hz)</td>
-              <td>TL-GMS <code>J2_validation.csv</code> (172 seg.)</td>
-              <td class="mono">0.5847 N·m (5.27% NRMSE)</td>
-              <td class="mono">0.3554 N·m</td>
-              <td class="mono">R² = 0.9604 (vs 0.9061 Stribeck)</td>
+              <td>Coulomb + Viscous (2-param)</td>
+              <td class="mono">RMSE 1.0549 N·m · MAE 0.7558 · R² 0.8711 · NRMSE 9.51%</td>
+              <td class="mono">RMSE 1.4790 N·m · MAE 0.9891 · R² 0.8322 · NRMSE 14.35%</td>
             </tr>
             <tr>
-              <td>J2 Unfiltered Real-Time</td>
-              <td>TL-GMS <code>J2_robot_trial.csv</code> (54,900 pts)</td>
-              <td class="mono">0.9765 N·m (9.47% NRMSE)</td>
-              <td class="mono">0.5918 N·m</td>
-              <td class="mono">R² = 0.9269 (vs 0.8960 Stribeck)</td>
+              <td>Stribeck + Temp/Load</td>
+              <td class="mono">RMSE 0.9005 N·m · MAE 0.6706 · R² 0.9061 · NRMSE 8.12%</td>
+              <td class="mono">RMSE 1.1644 N·m · MAE 0.7669 · R² 0.8960 · NRMSE 11.30%</td>
             </tr>
             <tr>
-              <td>Elbow Joint J3 (Blind Held-Out)</td>
-              <td>TL-GMS <code>J3_train.csv</code> last 30% (42 seg.)</td>
-              <td class="mono">0.3883 N·m (5.95% NRMSE)</td>
-              <td class="mono">0.2975 N·m</td>
-              <td class="mono">R² = 0.9684</td>
+              <td>Stateless MLP (no z<sub>t</sub>)</td>
+              <td class="mono">RMSE 0.8904 N·m · MAE 0.6816 · R² 0.9082 · NRMSE 8.02%</td>
+              <td class="mono">RMSE 1.2588 N·m · MAE 0.9044 · R² 0.8785 · NRMSE 12.21%</td>
+            </tr>
+            <tr class="highlight-row">
+              <td>LatentSDE (Ours)</td>
+              <td class="mono">RMSE 0.5847 N·m · MAE 0.3554 · R² 0.9604 · NRMSE 5.27%</td>
+              <td class="mono">RMSE 0.9765 N·m · MAE 0.5918 · R² 0.9269 · NRMSE 9.47%</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>OOD Regime Breakdown (<code>J2_validation.csv</code>), Blind J3 &amp; Closed-Loop</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Regime / Experiment</th>
+              <th>LatentSDE (Ours)</th>
+              <th>Stribeck + Temp/Load / Baseline</th>
+              <th>Gain</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Zero-Crossing (<code>|v| &lt; 0.1 rad/s</code>)</td>
+              <td class="mono">RMSE 0.7513 N·m · R² 0.9262</td>
+              <td class="mono">RMSE 1.1144 N·m · R² 0.8375</td>
+              <td class="mono">-32.6% RMSE</td>
             </tr>
             <tr>
-              <td>6-DoF Closed-Loop Control</td>
-              <td>MuJoCo + Stribeck + Computed Torque</td>
-              <td class="mono">0.0172 → 0.0121 rad</td>
-              <td class="mono">0.0135 → 0.0094 rad</td>
-              <td class="mono">-29.8% error</td>
+              <td>High-Speed (<code>|v| ≥ 0.1 rad/s</code>)</td>
+              <td class="mono">RMSE 0.3357 N·m · R² 0.9883</td>
+              <td class="mono">RMSE 0.6060 N·m · R² 0.9619</td>
+              <td class="mono">-44.6% RMSE</td>
+            </tr>
+            <tr>
+              <td>Cold / Warm / High-Load</td>
+              <td class="mono">R² = 0.9534 / 0.9621 / 0.9549</td>
+              <td class="mono">R² = 0.8758 / 0.9134 / 0.9029</td>
+              <td class="mono">Consistent across regimes</td>
+            </tr>
+            <tr>
+              <td>Blind J3 Held-Out (42 unseen seg.)</td>
+              <td class="mono">RMSE 0.3883 N·m · MAE 0.2975 · R² 0.9684</td>
+              <td class="mono">J3_development (34 seg.): R² 0.9844</td>
+              <td class="mono">5.95% NRMSE</td>
+            </tr>
+            <tr>
+              <td>MuJoCo 6-DoF Closed-Loop (Stribeck)</td>
+              <td class="mono">RMSE 0.0121 rad · MAE 0.0094 rad</td>
+              <td class="mono">Uncompensated: 0.0172 rad / 0.0135 rad</td>
+              <td class="mono">-29.8% friction error</td>
             </tr>
           </tbody>
         </table>
       </section>
 
+      <!-- 5. Useful Hardware & Repo Info -->
+      <section class="card section">
+        <h2>5. Hardware Integration &amp; Useful Resources</h2>
+        <ul>
+          <li><strong>Steadywin GIM4305-10 (10:1 QDD, 1 Mbps MIT CAN):</strong> Full wiring diagram (24 V DC, SN65HVD230 3.3V CAN transceiver, 120 Ω terminations) in <code>GIM4305_CONNECTION_SCHEMA.md</code>, SocketCAN record/control script in <code>gim4305_can.py</code>, and step-by-step workflow in <code>readmegim4305-10.txt</code>.</li>
+          <li><strong>STM32N6 + micro-ROS + Vision-to-Action:</strong> One STM32N6570-DK handles both <code>rtdetrn6</code> (Neural-ART NPU @ 15–30 Hz) and <code>LatentSDESystem</code> + 6-DoF IK (Cortex-M55 @ 800 MHz, &lt; 0.1 ms for 16 joints).</li>
+          <li><strong>Test Suite &amp; Reproducibility:</strong> <code>pytest -v</code> runs <strong>23/23 automated tests</strong> covering SDE math, kinematics vs. MuJoCo, real-data loaders, ablations, closed-loop control, and GIM4305-10 CAN packing.</li>
+        </ul>
+      </section>
+
       <footer>
-        RoboticJoint · 18/18 automated regression tests passing (<code>pytest -v</code>)
+        <a href="https://github.com/wwebtvmedia/roboticjoint" target="_blank" rel="noopener">github.com/wwebtvmedia/roboticjoint</a>
+        · 23/23 automated tests passing (<code>pytest -v</code>)
       </footer>
     </div>
   </body>
