@@ -68,7 +68,7 @@ $$\tau_{\text{ctrl}} = \underbrace{M(q)\ddot{q}_d + C(q,\dot{q})\dot{q} + g(q)}_
 ## 3. Repository Structure & Usage
 
 ```bash
-# Run full test suite (18 tests: SDE, kinematics, real-data loaders, closed-loop MuJoCo)
+# Run full test suite (27 tests: SDE, axis ID, kinematics, real-data loaders, ablations, closed-loop, GIM4305, IHM16M1)
 pytest -v
 
 # Run MuJoCo 6-DoF demo
@@ -84,6 +84,8 @@ python3 train_real_data.py --dataset tlgms-torque --joint q3 --path data/TL-GMS_
 
 - [multijoints.py](multijoints.py) — Core `LatentSDESystem`, encoder, drift, decoder, training/validation utilities
 - [identify_axis.py](identify_axis.py) — Full axis identification (`delay`, `J_eff`, `K_t`, 6 Stribeck/Hersey params, auto-tuned `K/D`) & compact SDE config (<5k params)
+- [gim4305_can.py](gim4305_can.py) & [GIM4305_CONNECTION_SCHEMA.md](GIM4305_CONNECTION_SCHEMA.md) — Steadywin GIM4305-10 MIT CAN driver & wiring
+- [ihm16m1_bench.py](ihm16m1_bench.py) & [IHM16M1_BENCH_GUIDE.md](IHM16M1_BENCH_GUIDE.md) — STM32 Nucleo + X-NUCLEO-IHM16M1 (STSPIN830) Gimbal BLDC test bench
 - [mujoco_bridge.py](mujoco_bridge.py) — `MuJoCoArmBridge` with computed torque (`M(q)q̈_d + qfrc_bias`) & SDE friction
 - [kinematics.py](kinematics.py) — Differentiable 1-DoF, 2-DoF (XY), and 6-DoF FK / Jacobian / IK
 - [train_real_data.py](train_real_data.py) — Loaders & trainers for TL-GMS (J2/J3) and NASA Robonaut

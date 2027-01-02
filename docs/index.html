@@ -456,15 +456,16 @@
         <h2>5. Hardware Integration &amp; Useful Resources</h2>
         <ul>
           <li><strong>Steadywin GIM4305-10 (10:1 QDD, 1 Mbps MIT CAN):</strong> Full wiring diagram (24 V DC, SN65HVD230 3.3V CAN transceiver, 120 Ω terminations) in <code>GIM4305_CONNECTION_SCHEMA.md</code>, SocketCAN record/control script in <code>gim4305_can.py</code>, and step-by-step workflow in <code>readmegim4305-10.txt</code>.</li>
+          <li><strong>STM32 Nucleo + X-NUCLEO-IHM16M1 (STSPIN830) Gimbal BLDC Bench:</strong> Ready-to-run serial/simulated bench in <code>ihm16m1_bench.py</code> and wiring/safety guide in <code>IHM16M1_BENCH_GUIDE.md</code> (12 V DC, 1.5 A RMS limit, 3-PWM, ST-Link VCP).</li>
           <li><strong>STM32N6 + micro-ROS + Vision-to-Action:</strong> One STM32N6570-DK handles both <code>rtdetrn6</code> (Neural-ART NPU @ 15–30 Hz) and <code>LatentSDESystem</code> + 6-DoF IK (Cortex-M55 @ 800 MHz, &lt; 0.1 ms for 16 joints).</li>
-          <li><strong>Full Axis Identification (<code>identify_axis.py</code>):</strong> Automatically estimates pure bus/driver delay, effective inertia <code>J_eff</code>, torque constant <code>K_t</code>, 6 interpretable Stribeck/Hersey parameters, and critically damped auto-tuned <code>(K, D)</code> gains—plus a <code>compact_sde_config</code> preset (&lt; 5,000 params vs. 25,130).</li>
-          <li><strong>Test Suite &amp; Reproducibility:</strong> <code>pytest -v</code> runs <strong>26/26 automated tests</strong> covering SDE math, axis ID, kinematics vs. MuJoCo, real-data loaders, ablations (Coulomb, LuGre, Stribeck, MLP, GRU), closed-loop control, and GIM4305-10 CAN packing.</li>
+          <li><strong>Full Axis Identification (<code>identify_axis.py</code>):</strong> Automatically estimates pure bus/driver delay, effective inertia <code>J_eff</code>, torque constant <code>K_t</code>, 6 interpretable Stribeck/Hersey parameters, and critically damped auto-tuned <code>(K, D)</code> gains—plus a <code>compact_sde_config</code> preset (4,234 params vs. 25,130).</li>
+          <li><strong>Test Suite &amp; Reproducibility:</strong> <code>pytest -v</code> runs <strong>27/27 automated tests</strong> covering SDE math, axis ID, kinematics vs. MuJoCo, real-data loaders, ablations (Coulomb, LuGre, Stribeck, MLP, GRU), closed-loop control, GIM4305-10 CAN, and IHM16M1 bench.</li>
         </ul>
       </section>
 
       <footer>
         <a href="https://github.com/wwebtvmedia/roboticjoint" target="_blank" rel="noopener">github.com/wwebtvmedia/roboticjoint</a>
-        · 26/26 automated tests passing (<code>pytest -v</code>)
+        · 27/27 automated tests passing (<code>pytest -v</code>)
       </footer>
     </div>
   </body>
