@@ -302,9 +302,9 @@
           <div class="metric-label">True Blind J3 Held-Out Runs (42 unseen seg.)</div>
         </div>
         <div class="card">
-          <div class="metric-val">403.9 µs</div>
+          <div class="metric-val">369.7 µs</div>
           <div class="metric-sub">-29.8% Closed-Loop Friction Error</div>
-          <div class="metric-label">CPU Step Latency (~2.47 kHz) &amp; MuJoCo 6-DoF</div>
+          <div class="metric-label">CPU Step Latency (~2.71 kHz) &amp; MuJoCo 6-DoF</div>
         </div>
       </section>
 
@@ -399,6 +399,12 @@
             </tr>
           </tbody>
         </table>
+        <p style="margin-top: 0.75rem;">
+          <strong>Key Takeaway:</strong> Against a parameter-comparable <strong>GRU (32-hidden, 64-step warm-start)</strong>,
+          <code>LatentSDESystem</code> reduces RMSE by <strong>36%</strong> on <code>J2_validation.csv</code> (<code>0.5847</code> vs <code>0.9145 N·m</code>)
+          and by <strong>39%</strong> on unfiltered real-time <code>J2_robot_trial.csv</code> (<code>0.9765</code> vs <code>1.6088 N·m</code>),
+          while remaining stable at 30 Hz where stiff <strong>LuGre</strong> ODE discretization degrades (<code>R² = 0.7730</code>).
+        </p>
 
         <h3>OOD Regime Breakdown (<code>J2_validation.csv</code>), Blind J3 &amp; Closed-Loop</h3>
         <table>
@@ -451,13 +457,13 @@
         <ul>
           <li><strong>Steadywin GIM4305-10 (10:1 QDD, 1 Mbps MIT CAN):</strong> Full wiring diagram (24 V DC, SN65HVD230 3.3V CAN transceiver, 120 Ω terminations) in <code>GIM4305_CONNECTION_SCHEMA.md</code>, SocketCAN record/control script in <code>gim4305_can.py</code>, and step-by-step workflow in <code>readmegim4305-10.txt</code>.</li>
           <li><strong>STM32N6 + micro-ROS + Vision-to-Action:</strong> One STM32N6570-DK handles both <code>rtdetrn6</code> (Neural-ART NPU @ 15–30 Hz) and <code>LatentSDESystem</code> + 6-DoF IK (Cortex-M55 @ 800 MHz, &lt; 0.1 ms for 16 joints).</li>
-          <li><strong>Test Suite &amp; Reproducibility:</strong> <code>pytest -v</code> runs <strong>23/23 automated tests</strong> covering SDE math, kinematics vs. MuJoCo, real-data loaders, ablations, closed-loop control, and GIM4305-10 CAN packing.</li>
+          <li><strong>Test Suite &amp; Reproducibility:</strong> <code>pytest -v</code> runs <strong>24/24 automated tests</strong> covering SDE math, kinematics vs. MuJoCo, real-data loaders, ablations (Coulomb, LuGre, Stribeck, MLP, GRU), closed-loop control, and GIM4305-10 CAN packing.</li>
         </ul>
       </section>
 
       <footer>
         <a href="https://github.com/wwebtvmedia/roboticjoint" target="_blank" rel="noopener">github.com/wwebtvmedia/roboticjoint</a>
-        · 23/23 automated tests passing (<code>pytest -v</code>)
+        · 24/24 automated tests passing (<code>pytest -v</code>)
       </footer>
     </div>
   </body>
