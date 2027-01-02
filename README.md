@@ -83,6 +83,7 @@ python3 train_real_data.py --dataset tlgms-torque --joint q3 --path data/TL-GMS_
 ```
 
 - [multijoints.py](multijoints.py) — Core `LatentSDESystem`, encoder, drift, decoder, training/validation utilities
+- [identify_axis.py](identify_axis.py) — Full axis identification (`delay`, `J_eff`, `K_t`, 6 Stribeck/Hersey params, auto-tuned `K/D`) & compact SDE config (<5k params)
 - [mujoco_bridge.py](mujoco_bridge.py) — `MuJoCoArmBridge` with computed torque (`M(q)q̈_d + qfrc_bias`) & SDE friction
 - [kinematics.py](kinematics.py) — Differentiable 1-DoF, 2-DoF (XY), and 6-DoF FK / Jacobian / IK
 - [train_real_data.py](train_real_data.py) — Loaders & trainers for TL-GMS (J2/J3) and NASA Robonaut
