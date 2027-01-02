@@ -41,17 +41,25 @@ $$\tau_{\text{ctrl}} = \underbrace{M(q)\ddot{q}_d + C(q,\dot{q})\dot{q} + g(q)}_
 
 ---
 
-## 2. Verified Benchmarks
+## 2. Verified Benchmarks & Baseline Ablations (`benchmark_ablation.py`)
 
-### Real Robot Joint Friction Identification (TL-GMS JAKA MiniCobo, 30 Hz, with `temperature` + `load` + 64-step warm-start)
-| Dataset Split | RMSE (N·m) | MAE (N·m) | $R^2$ |
-| :--- | :---: | :---: | :---: |
-| **J2 Validation** (`J2_validation.csv`, 172 segments) | **0.5847** | **0.3554** | **0.9604** |
-| **J2 Real-Time Raw Trial** (`J2_robot_trial.csv`, 54,900 unfiltered pts, zero-shot) | **0.9765** | **0.5918** | **0.9269** |
-| **J3 Validation** (`J3_development.csv`, 34 segments) | **0.2312** | **0.1827** | **0.9844** |
+### Head-to-Head Ablation on TL-GMS J2 (Identical Splits)
+| Model | `J2_validation.csv` (RMSE / MAE / R² / NRMSE) | `J2_robot_trial.csv` 54.9k raw pts (RMSE / MAE / R² / NRMSE) |
+| :--- | :---: | :---: |
+| **Coulomb + Viscous** | `1.0549 N·m` / `0.7558` / `0.8711` / `9.51%` | `1.4790 N·m` / `0.9891` / `0.8322` / `14.35%` |
+| **Stribeck + Temp/Load** | `0.9005 N·m` / `0.6706` / `0.9061` / `8.12%` | `1.1644 N·m` / `0.7669` / `0.8960` / `11.30%` |
+| **Stateless MLP (no $z_t$)** | `0.8904 N·m` / `0.6816` / `0.9082` / `8.02%` | `1.2588 N·m` / `0.9044` / `0.8785` / `12.21%` |
+| **LatentSDE (Ours)** | **`0.5847 N·m` / `0.3554` / `0.9604` / `5.27%`** | **`0.9765 N·m` / `0.5918` / `0.9269` / `9.47%`** |
+
+### Regime Breakdown (`J2_validation.csv`), Blind J3 & Latency
+- **Zero-crossing (`|v| < 0.1 rad/s`)**: LatentSDE `RMSE = 0.7513 N·m (R² = 0.9262)` vs. Stribeck `1.1144 N·m (R² = 0.8375)` (**−32.6% RMSE**).
+- **High-speed (`|v| >= 0.1 rad/s`)**: LatentSDE `RMSE = 0.3357 N·m (R² = 0.9883)` vs. Stribeck `0.6060 N·m (R² = 0.9619)`.
+- **Cold / Warm / High-Load**: `R² = 0.9534` (cold), `0.9621` (warm), `0.9549` (high load).
+- **True Blind J3 Held-Out Split** (trained on first 70% of `J3_train.csv` runs, tested on unseen last 30% = 42 segments): **`RMSE = 0.3883 N·m`**, **`MAE = 0.2975 N·m`**, **`R² = 0.9684`**, **`NRMSE = 5.95%`**. (`J3_development.csv`: `RMSE = 0.2312 N·m`, `R² = 0.9844`.)
+- **Inference Latency (PyTorch CPU, `batch=1`)**: **`403.9 µs/step`** (~2.47 kHz).
 
 ### Closed-Loop 6-DoF MuJoCo Stribeck Friction Compensation (`closed_loop_eval.py`)
-- **Friction-induced tracking error vs. ideal**: reduced by **29.8%** (`0.0172` → `0.0121 rad` RMSE) after 40 epochs on a single 1.2 s excitation trajectory.
+- **Friction-induced tracking error vs. ideal**: reduced by **29.8%** (`0.0172` → `0.0121 rad` RMSE) after 40 epochs on a single 1.2 s excitation trajectory (*sim-to-sim*; physical HIL validation on GIM4305-10 via `gim4305_can.py` is the next hardware step).
 
 ---
 

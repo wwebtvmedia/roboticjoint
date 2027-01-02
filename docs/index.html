@@ -293,23 +293,23 @@
             <tr>
               <td>Shoulder Joint J2 (30 Hz)</td>
               <td>TL-GMS <code>J2_validation.csv</code> (172 seg.)</td>
-              <td class="mono">0.5847 N·m</td>
+              <td class="mono">0.5847 N·m (5.27% NRMSE)</td>
               <td class="mono">0.3554 N·m</td>
-              <td class="mono">R² = 0.9604</td>
+              <td class="mono">R² = 0.9604 (vs 0.9061 Stribeck)</td>
             </tr>
             <tr>
               <td>J2 Unfiltered Real-Time</td>
               <td>TL-GMS <code>J2_robot_trial.csv</code> (54,900 pts)</td>
-              <td class="mono">0.9765 N·m</td>
+              <td class="mono">0.9765 N·m (9.47% NRMSE)</td>
               <td class="mono">0.5918 N·m</td>
-              <td class="mono">R² = 0.9269</td>
+              <td class="mono">R² = 0.9269 (vs 0.8960 Stribeck)</td>
             </tr>
             <tr>
-              <td>Elbow Joint J3 (30 Hz)</td>
-              <td>TL-GMS <code>J3_development.csv</code> (34 seg.)</td>
-              <td class="mono">0.2312 N·m</td>
-              <td class="mono">0.1827 N·m</td>
-              <td class="mono">R² = 0.9844</td>
+              <td>Elbow Joint J3 (Blind Held-Out)</td>
+              <td>TL-GMS <code>J3_train.csv</code> last 30% (42 seg.)</td>
+              <td class="mono">0.3883 N·m (5.95% NRMSE)</td>
+              <td class="mono">0.2975 N·m</td>
+              <td class="mono">R² = 0.9684</td>
             </tr>
             <tr>
               <td>6-DoF Closed-Loop Control</td>
