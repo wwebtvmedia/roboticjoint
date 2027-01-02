@@ -5,6 +5,8 @@ import unittest
 import numpy as np
 
 from benchmark_ablation import (
+    GRUBaseline,
+    LuGreThermal,
     benchmark_inference_latency,
     compute_metrics,
     fit_coulomb_viscous,
@@ -41,6 +43,16 @@ class BenchmarkAblationTests(unittest.TestCase):
         model = LatentSDESystem(load_config("config.json"))
         lat_us = benchmark_inference_latency(model, n_iters=50)
         self.assertGreater(lat_us, 0.0)
+
+    def test_lugre_and_gru_baselines_shapes(self):
+        import torch
+        om = torch.zeros(2, 20, 1)
+        th = torch.zeros(2, 20, 1)
+        ctx = torch.zeros(2, 20, 1, 2)
+        lugre = LuGreThermal()
+        gru = GRUBaseline(hidden=16)
+        self.assertEqual(lugre(om, ctx).shape, (2, 20, 1))
+        self.assertEqual(gru(th, om, ctx).shape, (2, 20, 1))
 
 
 if __name__ == "__main__":

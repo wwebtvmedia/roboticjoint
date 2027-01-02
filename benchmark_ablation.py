@@ -134,6 +134,129 @@ def fit_stateless_mlp(th: np.ndarray, om: np.ndarray, ctx: np.ndarray, tau: np.n
     return mlp
 
 
+class LuGreThermal(nn.Module):
+    """Modèle dynamique de LuGre avec termes thermique et de charge."""
+
+    def __init__(self, dt: float = 1.0 / 30.0):
+        super().__init__()
+        self.h = dt
+        self.raw_sigma0 = nn.Parameter(torch.tensor(2.5))
+        self.raw_sigma1 = nn.Parameter(torch.tensor(-0.5))
+        self.raw_sigma2 = nn.Parameter(torch.tensor(-1.0))
+        self.raw_tc_pos = nn.Parameter(torch.tensor(1.0))
+        self.raw_tc_neg = nn.Parameter(torch.tensor(1.0))
+        self.raw_ts = nn.Parameter(torch.tensor(1.3))
+        self.raw_vs = nn.Parameter(torch.tensor(-2.0))
+        self.w_ctx = nn.Parameter(torch.zeros(2))
+        self.bias = nn.Parameter(torch.tensor(0.0))
+
+    def forward(self, omega: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
+        # omega: (B, T, 1), context: (B, T, 1, 2)
+        s0 = torch.nn.functional.softplus(self.raw_sigma0) + 1.0
+        s1 = torch.nn.functional.softplus(self.raw_sigma1)
+        s2 = torch.nn.functional.softplus(self.raw_sigma2)
+        tc_pos = torch.nn.functional.softplus(self.raw_tc_pos) + 0.1
+        tc_neg = torch.nn.functional.softplus(self.raw_tc_neg) + 0.1
+        ts = torch.nn.functional.softplus(self.raw_ts) + 0.1
+        vs = torch.nn.functional.softplus(self.raw_vs) + 1e-2
+
+        B, T, _ = omega.shape
+        z = torch.zeros(B, 1, dtype=omega.dtype, device=omega.device)
+        preds = []
+        for t in range(T):
+            om = omega[:, t]
+            tc = torch.where(om >= 0.0, tc_pos, tc_neg)
+            g = tc + (ts - tc) * torch.exp(-((om / vs) ** 2))
+            z_next = (z + self.h * om) / (1.0 + self.h * s0 * om.abs() / g.clamp_min(1e-3))
+            dz = (z_next - z) / self.h
+            tau = s0 * z_next + s1 * dz + s2 * om + (context[:, t, 0, :] @ self.w_ctx).unsqueeze(-1) + self.bias
+            preds.append(tau)
+            z = z_next
+        return torch.stack(preds, dim=1)
+
+
+def fit_lugre_thermal(samples: List[Dict[str, torch.Tensor]], epochs: int = 15) -> LuGreThermal:
+    model = LuGreThermal()
+    loader = DataLoader(samples, batch_size=16, shuffle=True)
+    opt = torch.optim.AdamW(model.parameters(), lr=2e-2, weight_decay=1e-4)
+    model.train()
+    for _ in range(epochs):
+        for batch in loader:
+            opt.zero_grad()
+            pred = model(batch["omega"], batch["context"])
+            loss = torch.nn.functional.mse_loss(pred, batch["tau_target"])
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+    model.eval()
+    return model
+
+
+class GRUBaseline(nn.Module):
+    """Baseline temporelle GRU pure sur (theta, omega, temperature, load)."""
+
+    def __init__(self, hidden: int = 32):
+        super().__init__()
+        self.gru = nn.GRU(input_size=4, hidden_size=hidden, num_layers=1, batch_first=True)
+        self.head = nn.Linear(hidden, 1)
+
+    def forward(
+        self,
+        theta: torch.Tensor,
+        omega: torch.Tensor,
+        context: torch.Tensor,
+        init_theta: torch.Tensor = None,
+        init_omega: torch.Tensor = None,
+    ) -> torch.Tensor:
+        x = torch.cat([theta, omega, context.squeeze(-2)], dim=-1)
+        h0 = None
+        if init_theta is not None and init_omega is not None:
+            ctx0 = context[:, :1, 0, :].expand(-1, init_theta.shape[1], -1)
+            x_init = torch.cat([init_theta, init_omega, ctx0], dim=-1)
+            _, h0 = self.gru(x_init)
+        out, _ = self.gru(x, h0)
+        return self.head(out)
+
+
+def fit_gru_baseline(samples: List[Dict[str, torch.Tensor]], epochs: int = 15) -> GRUBaseline:
+    torch.manual_seed(42)
+    model = GRUBaseline(hidden=32)
+    loader = DataLoader(samples, batch_size=8, shuffle=True)
+    opt = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=1e-3)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=1e-5)
+    model.train()
+    for _ in range(epochs):
+        for batch in loader:
+            opt.zero_grad()
+            pred = model(
+                batch["theta"], batch["omega"], batch["context"],
+                init_theta=batch.get("init_theta"), init_omega=batch.get("init_omega"),
+            )
+            loss = torch.nn.functional.mse_loss(pred, batch["tau_target"])
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+        sched.step()
+    model.eval()
+    return model
+
+
+@torch.no_grad()
+def predict_seq_model_flat(model: nn.Module, samples: List[Dict[str, torch.Tensor]], kind: str) -> np.ndarray:
+    loader = DataLoader(samples, batch_size=max(1, len(samples)), shuffle=False)
+    preds = []
+    for batch in loader:
+        if kind == "lugre":
+            p = model(batch["omega"], batch["context"])
+        else:
+            p = model(
+                batch["theta"], batch["omega"], batch["context"],
+                init_theta=batch.get("init_theta"), init_omega=batch.get("init_omega"),
+            )
+        preds.append(p.numpy().reshape(-1))
+    return np.concatenate(preds, axis=0)
+
+
 @torch.no_grad()
 def predict_sde_flat(model: LatentSDESystem, samples: List[Dict[str, torch.Tensor]]) -> np.ndarray:
     model.eval()
@@ -204,6 +327,8 @@ def main():
     w_cv = fit_coulomb_viscous(om_tr, tau_tr)
     p_st = fit_stribeck_thermal(om_tr, ctx_tr, tau_tr)
     mlp = fit_stateless_mlp(th_tr, om_tr, ctx_tr, tau_tr)
+    lugre = fit_lugre_thermal(train_ds, epochs=15)
+    gru = fit_gru_baseline(train_ds, epochs=15)
 
     ckpt = torch.load("checkpoints/best_tlgms_torque.pt", map_location="cpu")
     sde_model = LatentSDESystem(ckpt["config"])
@@ -212,11 +337,15 @@ def main():
     print("=== 1. J2_validation.csv Ablation ===")
     with torch.no_grad():
         mlp_val = mlp(torch.tensor(np.column_stack([th_val, om_val, ctx_val]), dtype=torch.float32)).numpy().reshape(-1)
+    lugre_val = predict_seq_model_flat(lugre, val_ds, "lugre")
+    gru_val = predict_seq_model_flat(gru, val_ds, "gru")
     sde_val = predict_sde_flat(sde_model, val_ds)
     for name, pred in [
         ("Coulomb + Viscous", predict_coulomb_viscous(w_cv, om_val)),
         ("Stribeck + Temp/Load", predict_stribeck_thermal(p_st, om_val, ctx_val)),
+        ("LuGre + Temp/Load", lugre_val),
         ("Stateless MLP", mlp_val),
+        ("GRU (32-hidden)", gru_val),
         ("LatentSDE (Ours)", sde_val),
     ]:
         print(f"  {name:22s}: {compute_metrics(pred, tau_val)}")
@@ -224,11 +353,15 @@ def main():
     print("\n=== 2. J2_robot_trial.csv (Unfiltered Real-Time, 54,900 pts) Ablation ===")
     with torch.no_grad():
         mlp_rt = mlp(torch.tensor(np.column_stack([th_rt, om_rt, ctx_rt]), dtype=torch.float32)).numpy().reshape(-1)
+    lugre_rt = predict_seq_model_flat(lugre, trial_ds, "lugre")
+    gru_rt = predict_seq_model_flat(gru, trial_ds, "gru")
     sde_rt = predict_sde_flat(sde_model, trial_ds)
     for name, pred in [
         ("Coulomb + Viscous", predict_coulomb_viscous(w_cv, om_rt)),
         ("Stribeck + Temp/Load", predict_stribeck_thermal(p_st, om_rt, ctx_rt)),
+        ("LuGre + Temp/Load", lugre_rt),
         ("Stateless MLP", mlp_rt),
+        ("GRU (32-hidden)", gru_rt),
         ("LatentSDE (Ours)", sde_rt),
     ]:
         print(f"  {name:22s}: {compute_metrics(pred, tau_rt)}")

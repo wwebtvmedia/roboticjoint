@@ -373,14 +373,24 @@
               <td class="mono">RMSE 1.4790 N·m · MAE 0.9891 · R² 0.8322 · NRMSE 14.35%</td>
             </tr>
             <tr>
+              <td>LuGre + Temp/Load</td>
+              <td class="mono">RMSE 1.4002 N·m · MAE 1.0789 · R² 0.7730 · NRMSE 12.62%</td>
+              <td class="mono">RMSE 2.0726 N·m · MAE 1.8274 · R² 0.6705 · NRMSE 20.11%</td>
+            </tr>
+            <tr>
               <td>Stribeck + Temp/Load</td>
               <td class="mono">RMSE 0.9005 N·m · MAE 0.6706 · R² 0.9061 · NRMSE 8.12%</td>
               <td class="mono">RMSE 1.1644 N·m · MAE 0.7669 · R² 0.8960 · NRMSE 11.30%</td>
             </tr>
             <tr>
               <td>Stateless MLP (no z<sub>t</sub>)</td>
-              <td class="mono">RMSE 0.8904 N·m · MAE 0.6816 · R² 0.9082 · NRMSE 8.02%</td>
-              <td class="mono">RMSE 1.2588 N·m · MAE 0.9044 · R² 0.8785 · NRMSE 12.21%</td>
+              <td class="mono">RMSE 1.0847 N·m · MAE 0.8760 · R² 0.8637 · NRMSE 9.78%</td>
+              <td class="mono">RMSE 2.0018 N·m · MAE 1.6359 · R² 0.6927 · NRMSE 19.42%</td>
+            </tr>
+            <tr>
+              <td>GRU (32-hidden, warm-start)</td>
+              <td class="mono">RMSE 0.9145 N·m · MAE 0.5070 · R² 0.9032 · NRMSE 8.24%</td>
+              <td class="mono">RMSE 1.6088 N·m · MAE 0.9252 · R² 0.8015 · NRMSE 15.61%</td>
             </tr>
             <tr class="highlight-row">
               <td>LatentSDE (Ours)</td>
